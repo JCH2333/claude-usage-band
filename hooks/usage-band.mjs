@@ -27,7 +27,6 @@ let context = null
 let st = null
 let ticker = null
 let paneMetric = null
-let lastLine = ''
 let lastSig = ''
 let lastColumns = 100
 
@@ -182,12 +181,15 @@ function fit(parts, columns, sep) {
   return kept
 }
 
+// One request's row: output tokens, the generating span, the speed it gives, the
+// first token, and the whole request. A column with no figure shows "--".
 function stepLine(step, n) {
   var rate = step.rate === null || step.rate === undefined ? '--' : rateText(step.rate) + ' tok/s'
   var ttft = step.ttftMs === null || step.ttftMs === undefined ? '--' : msText(step.ttftMs)
+  var gen = step.genMs === null || step.genMs === undefined ? '--' : msText(step.genMs)
   var wall = step.wallMs === null || step.wallMs === undefined ? '--' : msText(step.wallMs)
   var out = step.usage ? number(step.usage.output) : '--'
-  return '#' + n + '   ' + out + ' out   ' + wall + '   ' + rate + '   ttft ' + ttft
+  return '#' + n + '   ' + out + ' out   ' + gen + ' gen   ' + rate + '   ttft ' + ttft + '   ' + wall + ' all'
 }
 
 function recentSteps(limit) {
@@ -283,7 +285,8 @@ function detail($, e, metric) {
     kids.push(head('this session'))
     kids.push(row('output tokens', number(m.output)))
     kids.push(row('time in requests', wall > 0 ? (wall / 1000).toFixed(1) + 's' : '--'))
-    kids.push(row('average, generating', gen > 0 ? rateText((m.output / gen) * 1000) + ' tok/s' : '--'))
+    kids.push(row('time generating', gen > 0 ? (gen / 1000).toFixed(1) + 's' : '--'))
+    kids.push(row('average speed', gen > 0 ? rateText((m.output / gen) * 1000) + ' tok/s' : '--'))
     kids.push(row('average, whole request', wall > 0 ? rateText((m.output / wall) * 1000) + ' tok/s' : '--'))
     kids.push(blank())
     kids.push(head('recent requests'))
@@ -291,8 +294,8 @@ function detail($, e, metric) {
     for (var j = 0; j < steps.length; j++) kids.push(note(stepLine(steps[j], st.steps.length - j)))
     if (!steps.length) kids.push(note('none yet'))
     kids.push(blank())
-    kids.push(note('a finished request counts its API token count over its wall time;'))
-    kids.push(note('a request still streaming counts text characters as they arrive.'))
+    kids.push(note('a finished request counts its API token count over the time from its first'))
+    kids.push(note('token to its last; a request still streaming counts characters as they arrive.'))
   }
 
   if (metric === 'tokens') {
@@ -402,8 +405,7 @@ function band($, e, columns, trailer) {
   var left = columns - joinSegs(kept, sep).length - 3
   if (tail && left < tail.length) tail = ''
   lastColumns = columns
-  lastLine = joinSegs(kept, sep)
-  lastSig = lastLine
+  lastSig = joinSegs(kept, sep)
   var kids = []
   kept.forEach(function (part, i) {
     if (i > 0) kids.push(Text({ key: 'sep' + i, children: sep, dimColor: true }))
@@ -485,7 +487,6 @@ export function register(on, options) {
     cache = null
     context = null
     paneMetric = null
-    lastLine = ''
     lastSig = ''
     try {
       var usage = await $.session.usage()
@@ -617,7 +618,6 @@ export function register(on, options) {
             usage: u,
             // A span under a fifth of a second says nothing about speed.
             rate: u.output > 0 && gen >= 200 ? (u.output / gen) * 1000 : null,
-            whole: wall > 0 ? (u.output / wall) * 1000 : null,
             model: used.model || e.model || '',
           })
           if (st.steps.length > HISTORY) st.steps = st.steps.slice(-HISTORY)
