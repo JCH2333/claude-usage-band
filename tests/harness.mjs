@@ -170,7 +170,8 @@ const nextStream = () => {
   const gen = (async function* () {
     await new Promise((r) => setTimeout(r, 20))
     yield { kind: 'text', index: 0, text: 'x'.repeat(120) }
-    await new Promise((r) => setTimeout(r, 20))
+    // A real span: a speed needs one to divide by.
+    await new Promise((r) => setTimeout(r, 300))
     yield { kind: 'text', index: 0, text: 'y'.repeat(80) }
     return result
   })()

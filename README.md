@@ -6,11 +6,17 @@ One plain line of numbers under the prompt in Claude Code, and the figures behin
 tok/s 41.5  |  tok 1.24M  |  cache 96%  |  warm 51m  |  ttft 1.3s
 ```
 
-No color, no icon, no bar, no box: five values in the engine's own font. A value that cannot be read yet shows `--`.
+No color, no icon, no bar, no box: five values in the engine's own font. A value that cannot be read yet shows `--`, and a narrow row drops the least important value rather than wrapping:
+
+```text
+120 cols   tok/s 41.5  |  tok 1.24M  |  cache 96%  |  warm 51m  |  ttft 1.3s   ? for shortcuts
+ 80 cols   tok/s 41.5  |  tok 1.24M  |  cache 96%  |  warm 51m  |  ttft 1.3s
+ 50 cols   tok/s 41.5  |  tok 1.24M  |  cache 96%  |  ttft 1.3s
+```
 
 | Value | What it is |
 | :- | :- |
-| `tok/s` | Output tokens per second. A finished request counts its API token count over the time from its first token; a request still streaming shows `~` and counts text characters as they arrive. |
+| `tok/s` | Output tokens per second. A finished request counts its API token count over the time from its first token to its last; while one is streaming the value carries `~` and counts text characters as they arrive. A span under 0.2 s shows `--` instead of a meaningless number. |
 | `tok` | Every token the session has handled: uncached input, cache reads, cache writes and output, main conversation and subagents together. |
 | `cache` | The share of that input the prompt cache served, from the API's own `cache_read_input_tokens` against `cache_read + cache_creation + input`. |
 | `warm` | How long the prompt cache stays warm, from the engine's `promptCache.expiresAt`; `cold` once it has lapsed. |

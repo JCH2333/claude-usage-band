@@ -400,7 +400,7 @@ function band($, e, columns, trailer) {
   var tail = trailer()
   var kept = fit(parts, Math.max(12, columns), sep)
   var left = columns - joinSegs(kept, sep).length - 3
-  if (tail && left < Math.min(10, tail.length)) tail = ''
+  if (tail && left < tail.length) tail = ''
   lastColumns = columns
   lastLine = joinSegs(kept, sep)
   lastSig = lastLine
@@ -412,7 +412,6 @@ function band($, e, columns, trailer) {
         key: part.key,
         label: segText(part),
         plain: true,
-        dimColor: true,
         onPress: function () {
           return openPane($, part.key)
         },
@@ -423,7 +422,7 @@ function band($, e, columns, trailer) {
     var room = columns - joinSegs(kept, sep).length - 3
     if (room >= 10) {
       kids.push(Text({ key: 'tailsep', children: '   ', dimColor: true }))
-      kids.push(Text({ key: 'tail', children: tail.length > room ? tail.slice(0, room - 1) + '...' : tail, dimColor: true }))
+      kids.push(Text({ key: 'tail', children: tail, dimColor: true }))
     }
   }
   return Box({ key: 'usage-band', flexDirection: 'row', columnGap: 0, alignItems: 'center', children: kids })
@@ -609,14 +608,15 @@ export function register(on, options) {
           st.main.write += u.write
           st.main.output += u.output
           var wall = endedAt - startedAt
-          var gen = firstAt === null ? wall : Math.max(1, endedAt - firstAt)
+          var gen = firstAt === null ? wall : endedAt - firstAt
           st.steps.push({
             at: endedAt,
             wallMs: wall,
             genMs: gen,
             ttftMs: firstAt === null ? null : firstAt - startedAt,
             usage: u,
-            rate: u.output > 0 && gen > 0 ? (u.output / gen) * 1000 : null,
+            // A span under a fifth of a second says nothing about speed.
+            rate: u.output > 0 && gen >= 200 ? (u.output / gen) * 1000 : null,
             whole: wall > 0 ? (u.output / wall) * 1000 : null,
             model: used.model || e.model || '',
           })
