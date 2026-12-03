@@ -228,3 +228,56 @@ test('the band above the prompt is left alone while the line is under it', async
   expect(await ui.find({ type: 'Text', text: 'drawn by Claude Code' })).toBeDefined()
   await ui.unmount()
 })
+test('a resumed session keeps the figures it had', async ($, on) => {
+  world(on, {
+    store: {
+      'usage-band:session:session-1': {
+        at: Date.now(),
+        startedAt: USAGE.startedAt,
+      total: { input: 100, read: 800000, write: 20000, output: 3000 },
+      main: { input: 100, read: 800000, write: 20000, output: 3000 },
+      steps: [],
+      agents: 0,
+      rewrites: 4,
+      rate: 40,
+        ttft: 1200,
+      },
+    },
+  })
+  await $.session.start(START)
+  const ui = await $.ui.mount({
+    plugin: 'usage-band',
+    surface: 'desktop',
+    component: 'PromptHint',
+    props: HINT as any,
+    viewport: { columns: 110, rows: 40 },
+  })
+  const tokens = await ui.find({ key: 'tokens' })
+  expect(tokens?.text).toContain('823k')
+  const cache = await ui.find({ key: 'cache' })
+  expect(cache?.text).toContain('98%')
+  await ui.unmount()
+})
+
+test('/clear starts the figures over instead of restoring an older save', async ($, on) => {
+  world(on, {
+    store: {
+      'usage-band:session:session-1': {
+        at: Date.now(),
+        startedAt: USAGE.startedAt - 3600000,
+        total: { input: 100, read: 800000, write: 20000, output: 3000 },
+      },
+    },
+  })
+  await $.session.start(START)
+  const ui = await $.ui.mount({
+    plugin: 'usage-band',
+    surface: 'desktop',
+    component: 'PromptHint',
+    props: HINT as any,
+    viewport: { columns: 110, rows: 40 },
+  })
+  const tokens = await ui.find({ key: 'tokens' })
+  expect(tokens?.text).toContain('tok 0')
+  await ui.unmount()
+})

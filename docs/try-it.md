@@ -36,7 +36,7 @@ In `/config`, set **Where the band sits** to `above`: the same line then draws i
 
 ```bash
 claude plugin validate . --strict     # manifest, hooks module, every call it makes
-claude plugin test .                  # 9 tests on the engine's own kit
+claude plugin test .                  # 11 tests on the engine's own kit
 node tests/harness.mjs                # 16 checks against a fake engine
 node tests/sample.mjs                 # print the row at three widths
 ```

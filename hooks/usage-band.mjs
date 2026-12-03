@@ -460,6 +460,7 @@ async function save($) {
   try {
     await $.store.set(STORE_PREFIX + st.id, {
       at: now,
+      startedAt: st.startedAt,
       total: st.total,
       main: st.main,
       steps: st.steps,
@@ -507,7 +508,10 @@ export function register(on, options) {
     if (st.id) {
       try {
         var saved = await $.store.get(STORE_PREFIX + st.id)
-        if (saved && typeof saved === 'object' && saved.total) {
+        // `/clear` keeps the id and starts the figures over: restore only the save
+        // that belongs to this start.
+        var same = saved && typeof saved === 'object' && (saved.startedAt === undefined || saved.startedAt === st.startedAt)
+        if (saved && typeof saved === 'object' && saved.total && same) {
           st.total = {
             input: saved.total.input || 0,
             read: saved.total.read || 0,
