@@ -29,6 +29,7 @@ let ticker = null
 let paneMetric = null
 let lastLine = ''
 let lastSig = ''
+let lastColumns = 100
 
 function blankState(startedAt) {
   return {
@@ -400,7 +401,9 @@ function band($, e, columns, trailer) {
   var kept = fit(parts, Math.max(12, columns), sep)
   var left = columns - joinSegs(kept, sep).length - 3
   if (tail && left < Math.min(10, tail.length)) tail = ''
+  lastColumns = columns
   lastLine = joinSegs(kept, sep)
+  lastSig = lastLine
   var kids = []
   kept.forEach(function (part, i) {
     if (i > 0) kids.push(Text({ key: 'sep' + i, children: sep, dimColor: true }))
@@ -532,7 +535,9 @@ export function register(on, options) {
     // Every second: the warm countdown and a streaming request's live speed move.
     // A redraw only when a drawn figure changed, so an idle session stays quiet.
     ticker = $.clock.every(TICK_MS, async function () {
-      var sig = lineSignature(1000)
+      // Only what the row actually shows: a value dropped for want of width
+      // must not wake the redraw every second.
+      var sig = lineSignature(lastColumns)
       if (sig !== lastSig) {
         lastSig = sig
         $.ui.invalidate('ui.render')
@@ -623,7 +628,7 @@ export function register(on, options) {
         }
       }
     }
-    lastSig = lineSignature(1000)
+    lastSig = lineSignature(lastColumns)
     $.ui.invalidate('ui.render')
     return result
   })
