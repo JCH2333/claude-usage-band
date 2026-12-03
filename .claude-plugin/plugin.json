@@ -1,0 +1,34 @@
+{
+  "name": "usage-band",
+  "version": "0.1.0",
+  "displayName": "Usage Band",
+  "description": "One plain-text line under the prompt: tokens per second, tokens spent this session, prompt-cache hit rate, how long the cache stays warm and the first-token latency. Press a value for the details behind it.",
+  "author": {
+    "name": "YG"
+  },
+  "license": "MIT",
+  "keywords": [
+    "mod",
+    "band",
+    "prompt-hint",
+    "usage",
+    "tokens",
+    "cache",
+    "latency",
+    "statusline"
+  ],
+  "userConfig": {
+    "position": {
+      "type": "string",
+      "title": "Where the band sits",
+      "description": "below draws in the hint line under the prompt; above draws in the band over the prompt, where the built-in surveys draw. Use above if the line under the prompt does not take presses in your app.",
+      "default": "below"
+    },
+    "keepHint": {
+      "type": "boolean",
+      "title": "Keep the engine hint",
+      "description": "With below, draw the engine's own hint (\"? for shortcuts\", \"esc to interrupt\") dim at the right of the band when the row has room for it.",
+      "default": true
+    }
+  }
+}

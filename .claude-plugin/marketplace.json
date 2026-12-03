@@ -1,0 +1,14 @@
+{
+  "name": "usage-band-local",
+  "description": "Local marketplace for Usage Band, one plain line of usage numbers under the prompt.",
+  "owner": {
+    "name": "YG"
+  },
+  "plugins": [
+    {
+      "name": "usage-band",
+      "source": "./",
+      "description": "One plain line under the prompt: tokens per second, session tokens, cache hit rate, cache lifetime and first-token latency, each with a detail pane."
+    }
+  ]
+}
