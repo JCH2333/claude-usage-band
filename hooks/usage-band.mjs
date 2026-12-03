@@ -239,8 +239,10 @@ function detail($, e, metric) {
     return Text({ key: seq('h'), children: text, bold: true })
   }
   function row(label, value, dim) {
-    var pad = '                      '
-    return Text({ key: seq('r'), children: label + pad.slice(0, Math.max(1, 24 - label.length)) + value, dimColor: dim === true })
+    // One column for every label, two spaces of gutter: a table, not a list.
+    var pad = '                            '
+    var gutter = Math.max(1, 28 - label.length)
+    return Text({ key: seq('r'), children: label + pad.slice(0, gutter) + value, dimColor: dim === true })
   }
   function blank() {
     return Text({ key: seq('b'), children: ' ' })
@@ -257,11 +259,11 @@ function detail($, e, metric) {
 
   if (metric === 'overview') {
     kids.push(head('the line'))
-    kids.push(row('tok/s', busy() ? '~' + rateText(liveRate()) + ' tok/s (streaming)' : rateText(liveRate()) + ' tok/s'))
-    kids.push(row('tok', number(t.input + t.read + t.write + t.output) + ' this session'))
+    kids.push(row('speed', busy() ? '~' + rateText(liveRate()) + ' tokens per second (streaming)' : rateText(liveRate()) + ' tokens per second'))
+    kids.push(row('tokens', number(t.input + t.read + t.write + t.output) + ' this session'))
     kids.push(row('cache', hitText() + ' of the input served from the prompt cache'))
-    kids.push(row('warm', warmText(now) + (cache && cache.ttl ? ' left of a ' + (cache.ttl === '1h' ? '1-hour' : '5-minute') + ' cache' : '')))
-    kids.push(row('ttft', ttftValue() === null ? '--' : msText(ttftValue()) + ' to the first token'))
+    kids.push(row('cache left', warmText(now) + (cache && cache.ttl ? ' of a ' + (cache.ttl === '1h' ? '1-hour' : '5-minute') + ' lifetime' : '')))
+    kids.push(row('first token', ttftValue() === null ? '--' : msText(ttftValue()) + ' from the request'))
     kids.push(blank())
     kids.push(head('press a value on the line'))
     kids.push(note('tok/s  each request, and its recent ones'))
@@ -384,6 +386,7 @@ function detail($, e, metric) {
       columnGap: 2,
       children: [
         Button({ key: 'close', label: 'Close', hotkey: 'x', onPress: function () { return closePane($) } }),
+        Text({ key: 'space', children: '   ' }),
         Text({ key: 'hint', children: 'or type /usage-band rate | tokens | cache | warm | ttft', dimColor: true }),
       ],
     }),
