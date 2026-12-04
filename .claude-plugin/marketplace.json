@@ -1,14 +1,15 @@
 {
   "name": "usage-band-local",
-  "description": "Local marketplace for Usage Band, one plain line of usage numbers under the prompt.",
+  "description": "Usage Band 的本地 marketplace：一行中文用量数字，点开浮窗看明细。",
   "owner": {
-    "name": "YG"
+    "name": "JCH2333",
+    "url": "https://github.com/JCH2333"
   },
   "plugins": [
     {
       "name": "usage-band",
       "source": "./",
-      "description": "One plain line under the prompt: tokens per second, session tokens, cache hit rate, cache lifetime and first-token latency, each with a detail pane."
+      "description": "提示框正下方一行：tok/s、token 总量、缓存率、缓存剩余、首字延迟。点数字浮出明细。"
     }
   ]
 }
