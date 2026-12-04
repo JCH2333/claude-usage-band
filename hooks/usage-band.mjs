@@ -191,13 +191,13 @@ function fit(parts, columns, sep) {
   return kept
 }
 
+// 一次请求一行，压到卡片宽度以内：#40  965 out · 112 tok/s · ttft 1.6s · 7.9s
 function stepLine(step, n) {
   var rate = step.rate === null || step.rate === undefined ? '--' : rateText(step.rate) + ' tok/s'
   var ttft = step.ttftMs === null || step.ttftMs === undefined ? '--' : msText(step.ttftMs)
   var gen = step.genMs === null || step.genMs === undefined ? '--' : msText(step.genMs)
-  var wall = step.wallMs === null || step.wallMs === undefined ? '--' : msText(step.wallMs)
   var out = step.usage ? number(step.usage.output) : '--'
-  return '#' + n + '  ' + out + ' out · ' + gen + ' gen · ' + rate + ' · ttft ' + ttft + ' · ' + wall + ' all'
+  return '#' + n + '  ' + out + ' out · ' + rate + ' · ttft ' + ttft + ' · ' + gen
 }
 
 function recentSteps(limit) {
@@ -400,7 +400,7 @@ function drawRows($, e, rows, opts) {
     } else if (row.kind === 'head') {
       kids.push(Text({ key: 'h' + n, children: row.text, bold: true }))
     } else if (row.kind === 'row') {
-      kids.push(Text({ key: 'r' + n, children: padLabel(row.label, 18) + row.text }))
+      kids.push(Text({ key: 'r' + n, children: padLabel(row.label, 20) + '  ' + row.text }))
     } else {
       kids.push(Text({ key: 'n' + n, children: row.text, dimColor: true }))
     }
@@ -441,8 +441,13 @@ function floatingCard($, e, metric) {
         bottom: 1,
         right: right,
         width: CARD_WIDTH,
+        // 'background' 是主题里的正文底色：不透明，卡片才能盖住后面的对话。
+        // 没有它的浮层是透明的，正文字会和聊天记录叠在一起。
+        backgroundColor: 'background',
         borderStyle: 'round',
-        paddingX: 1,
+        borderColor: 'subtle',
+        paddingX: 2,
+        paddingY: 1,
         flexDirection: 'column',
         children: [Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true }), Text({ key: 'sp0', children: ' ' })].concat(drawRows($, e, rows)),
       }),

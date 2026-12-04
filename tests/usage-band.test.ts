@@ -113,6 +113,9 @@ test('点击数字在桌面端弹出浮窗，再点收起，不打开面板', as
   const card = await beside.find({ key: 'usage-card' })
   expect(card?.props.position).toBe('absolute')
   expect(card?.props.anchor).toBe('above')
+  // 不透明底色：否则正文字会和后面的对话叠在一起。
+  expect(card?.props.backgroundColor).toBe('background')
+  expect(card?.props.borderStyle).toBe('round')
   expect(await beside.find({ type: 'Text', text: /命中率/ })).toBeDefined()
   expect(await beside.find({ type: 'Text', text: /240,000/ })).toBeDefined()
   await beside.unmount()
