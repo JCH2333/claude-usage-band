@@ -1,0 +1,47 @@
+name: Bug 报告
+description: 这一行画错了、浮窗不对、数字不准
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请确认已经跑过 `claude plugin validate . --strict` 和 `claude plugin test .`。
+  - type: input
+    id: cc-version
+    attributes:
+      label: Claude Code 版本
+      description: 输出 `claude --version` 的结果
+      placeholder: 2.1.335 (Claude Code)
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: 哪个界面
+      options:
+        - 桌面应用（Code 标签页）
+        - 终端
+        - VS Code 扩展
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际看到什么
+      description: 这一行显示的内容，或浮窗的截图
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望看到什么
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 安装并 /reload-plugins
+        2. 发一条消息
+        3. …

@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 单文件语法检查
+        run: node --check hooks/usage-band.mjs
+
+      - name: 离线渲染自检（不需要 Claude Code）
+        run: node tests/sample.mjs
+
+      - name: 提示未跑引擎自带测试
+        run: |
+          echo "引擎自带的 claude plugin test 需要 Claude Code 运行时，"
+          echo "请在本地执行：claude plugin validate . --strict && claude plugin test ."

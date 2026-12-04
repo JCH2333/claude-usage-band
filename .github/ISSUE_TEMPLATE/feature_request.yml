@@ -1,0 +1,22 @@
+name: 功能建议
+description: 想加指标、想改样式、想换统计口径
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 先讲场景，再讲方案
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你的设想
+      description: 如果涉及新指标，请说明口径（会话累计 / 单次瞬时 / 滑动窗口）
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 确认
+      options:
+        - label: 我理解这一行只有五个位置，新指标需要挤掉一个或加宽到两行
