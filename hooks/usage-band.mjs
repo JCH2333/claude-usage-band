@@ -1,6 +1,6 @@
 // 用量条（Usage Band）：提示框正下方居中一行朴素的中文数字。
 //
-//   tok/s 638 · tok 243k · cache 99% · warm 51m · ttft 70ms
+//   tok/s 638 · token总量 243k · 缓存率 99% · 缓存时间 51m · 首字延迟 70ms
 //
 // 每个数字都能点：点一下在提示框上方浮出一张卡片，列出这个数背后的明细；再点一次收起。
 // 桌面端用 BesidePrompt 的绝对定位卡片（真正的浮窗，不占侧栏）；终端用 Pane。
@@ -148,11 +148,11 @@ function ttftValue() {
 function segments() {
   var parts = []
   parts.push({ key: 'rate', label: 'tok/s', value: (busy() ? '~' : '') + rateText(liveRate()), priority: 3 })
-  parts.push({ key: 'tokens', label: 'tok', value: short(st ? st.total.input + st.total.read + st.total.write + st.total.output : 0), priority: 5 })
-  parts.push({ key: 'cache', label: 'cache', value: hitText(), priority: 4 })
-  parts.push({ key: 'warm', label: 'warm', value: warmText(Date.now()), priority: 1 })
+  parts.push({ key: 'tokens', label: 'token总量', value: short(st ? st.total.input + st.total.read + st.total.write + st.total.output : 0), priority: 5 })
+  parts.push({ key: 'cache', label: '缓存率', value: hitText(), priority: 4 })
+  parts.push({ key: 'warm', label: '缓存时间', value: warmText(Date.now()), priority: 1 })
   var ttft = ttftValue()
-  parts.push({ key: 'ttft', label: 'ttft', value: ttft === null ? '--' : msText(ttft), priority: 2 })
+  parts.push({ key: 'ttft', label: '首字延迟', value: ttft === null ? '--' : msText(ttft), priority: 2 })
   return parts
 }
 
@@ -228,10 +228,10 @@ function missText() {
 var TITLES = {
   overview: '全部数据一览',
   rate: 'tok/s',
-  tokens: 'tokens',
-  cache: 'cache',
-  warm: 'warm',
-  ttft: 'ttft',
+  tokens: 'token 总量',
+  cache: '缓存率',
+  warm: '缓存时间',
+  ttft: '首字延迟',
 }
 
 // 生成明细的行（纯文字，标签列对齐）。
@@ -257,17 +257,17 @@ function detailRows(metric) {
   if (metric === 'overview') {
     head('这一行')
     row('tok/s', (busy() ? '~' : '') + rateText(liveRate()))
-    row('tok', number(t.input + t.read + t.write + t.output))
-    row('cache', hitText() + ' 的输入由缓存直接给出')
-    row('warm', warmText(now) + (cache && cache.ttl ? '（TTL ' + (cache.ttl === '1h' ? '1h' : '5m') + '）' : ''))
-    row('ttft', ttftValue() === null ? '--' : msText(ttftValue()))
+    row('token总量', number(t.input + t.read + t.write + t.output))
+    row('缓存率', hitText() + ' 的输入由缓存直接给出')
+    row('缓存时间', warmText(now) + (cache && cache.ttl ? '（TTL ' + (cache.ttl === '1h' ? '1h' : '5m') + '）' : ''))
+    row('首字延迟', ttftValue() === null ? '--' : msText(ttftValue()))
     gap()
     head('点一行里的数字看明细')
-    note('tok/s  每次请求的速度，以及最近几次')
-    note('tok    全部 token，主对话与子代理分开')
-    note('cache  命中率、缓存 token、上次未命中的原因')
-    note('warm   还能热多久、有效期、什么会让它失效')
-    note('ttft   首字延迟的平均、最快、最慢')
+    note('tok/s     每次请求的速度，以及最近几次')
+    note('token总量 全部 token，主对话与子代理分开')
+    note('缓存率    命中率、缓存 token、上次未命中的原因')
+    note('缓存时间  还能热多久、有效期、什么会让它失效')
+    note('首字延迟  平均、最快、最慢')
   }
 
   if (metric === 'rate') {

@@ -88,8 +88,9 @@ test('数字取自 API 的真实计数', async ($, on) => {
   const ui = await hint($, 'desktop')
   // 240,000 + 3,000 + 12 + 200 = 243,212 → 24万
   expect((await ui.find({ key: 'tokens' }))?.text).toContain('243k')
-  expect((await ui.find({ key: 'cache' }))?.text).toContain('99%')
-  expect((await ui.find({ key: 'ttft' }))?.text).toContain('ttft')
+  expect((await ui.find({ key: 'tokens' }))?.text).toContain('token总量')
+  expect((await ui.find({ key: 'cache' }))?.text).toContain('缓存率 99%')
+  expect((await ui.find({ key: 'ttft' }))?.text).toContain('首字延迟')
   await ui.unmount()
 })
 
@@ -158,6 +159,7 @@ test('/usage-band 在桌面端展开浮窗', async ($, on) => {
   })
   expect(await beside.find({ type: 'Text', text: /全部数据一览/ })).toBeDefined()
   expect(await beside.find({ type: 'Text', text: /tok\/s/ })).toBeDefined()
+  expect(await beside.find({ type: 'Text', text: /token总量/ })).toBeDefined()
   await beside.unmount()
 })
 
@@ -235,7 +237,7 @@ test('/clear 之后从零算，不读旧存档', async ($, on) => {
   })
   await $.session.start(START)
   const ui = await hint($, 'desktop')
-  expect((await ui.find({ key: 'tokens' }))?.text).toContain('tok 0')
+  expect((await ui.find({ key: 'tokens' }))?.text).toContain('token总量 0')
   await ui.unmount()
 })
 
