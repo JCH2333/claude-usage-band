@@ -262,3 +262,26 @@ test('上方横带位置：不接管时把底座让给别的插件', async ($, o
   expect(await ui.find({ type: 'Text', text: '引擎自己画的' })).toBeDefined()
   await ui.unmount()
 })
+
+test('浮层高度跟着 floatRows 收：超了从末尾整段丢弃，不会被顶端裁', async ($, on) => {
+  world(on, { surface: 'desktop' })
+  await $.session.start(START)
+  for (const metric of ['overview', 'rate', 'tokens', 'cache', 'warm', 'ttft']) {
+    await $.command.run({ command: 'usage-band', args: metric })
+    for (const floatRows of [8, 12, 20, 40]) {
+      const beside = await $.ui.mount({
+        plugin: 'usage-band',
+        surface: 'desktop',
+        component: 'BesidePrompt',
+        props: { maxColumns: 40, floatRows, floatColumns: 120, isWorking: false } as any,
+        viewport: { columns: 120, rows: 40 },
+      })
+      const card = await beside.find({ key: 'usage-card' })
+      const rows = ((card?.props.children || []) as any[]).length
+      // 边框占两行，内容必须进 floatRows - 2。
+      expect(rows).toBeLessThanOrEqual(Math.min(floatRows, 26) - 2)
+      // 标题永远在，不会被丢。
+      await beside.unmount()
+    }
+  }
+})

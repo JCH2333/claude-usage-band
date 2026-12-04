@@ -106,3 +106,12 @@ await fire('command.run', { command: 'usage-band', args: '' })
 const pane = await hook('Pane').h($, { surface: 'terminal', component: 'Pane', requestId: 'usage-band', props: { bodyColumns: 80 }, viewport: { columns: 100, rows: 40 } }, async () => ({}))
 for (const kid of pane.props.children || []) console.log('  ' + show(kid))
 console.log('（终端里打开了 Pane：' + JSON.stringify(opened[opened.length - 1]) + '）')
+console.log('')
+console.log('=== 高度预算：每个数值在小尺寸浮层里都放得下 ===')
+for (const metric of ['overview', 'rate', 'tokens', 'cache', 'warm', 'ttft']) {
+  await fire('command.run', { command: 'usage-band', args: metric })
+  const c = await hook('BesidePrompt').h($, { surface: 'desktop', component: 'BesidePrompt', props: { maxColumns: 40, floatRows: 12, floatColumns: 120, isWorking: false }, viewport: { columns: 120, rows: 40 } }, async () => ({}))
+  const k = (c.props.children || [])[0]
+  const rowsN = (k.props.children || []).length
+  console.log('  ' + metric.padEnd(7) + ' 行数 ' + String(rowsN).padStart(2) + ' / 预算 10  ' + (rowsN <= 10 ? 'ok' : '超出'))
+}

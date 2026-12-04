@@ -438,78 +438,78 @@ function drawRows($, e, rows, opts) {
   return kids
 }
 
-// 把明细切成段落：每个 head 开一段，段内是它的行；超长的说明单独挑出来，
-// 因为它们一折行就会在两列里糊成一片。
-function blocksOf(rows) {
-  var blocks = []
-  var footnotes = []
+// 把明细切成段落：每个 head 开一段，段内是它的行。
+function sectionsOf(rows) {
+  var sections = []
   var cur = null
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
     if (row.kind === 'head') {
       cur = { head: row.text, rows: [] }
-      blocks.push(cur)
+      sections.push(cur)
     } else if (row.kind === 'gap') {
-      cur = null
-    } else if (row.kind === 'note' && cellWidth(row.text) > 30) {
-      footnotes.push(row.text)
+      continue
     } else if (cur) {
       cur.rows.push(row)
     } else {
+      // 没有段落头的行（老数据）自己开一段，排在最后。
       cur = { head: '', rows: [row] }
-      blocks.push(cur)
+      sections.push(cur)
     }
   }
-  return { blocks: blocks, footnotes: footnotes }
-}
-
-// 段落按行数摊到两列，尽量等高，且从不切断一个段落。
-function splitBlocks(blocks) {
-  var total = 0
-  for (var i = 0; i < blocks.length; i++) total += blocks[i].rows.length + 1
-  var half = total / 2
-  var acc = 0
-  var cut = 0
-  for (var j = 0; j < blocks.length; j++) {
-    var next = acc + blocks[j].rows.length + 1
-    if (cut === 0 && j > 0 && Math.abs(next - half) > Math.abs(acc - half)) break
-    acc = next
-    cut = j + 1
-  }
-  if (cut === 0) cut = Math.ceil(blocks.length / 2)
-  return [blocks.slice(0, cut), blocks.slice(cut)]
+  return sections
 }
 
 // 桌面端浮窗：绝对定位的卡片，贴在提示框上方，不占任何布局。
 //
-// 这个站点有两件事由引擎定死：BesidePrompt 的单元格一律按等宽字符格绘制（字体
-// 改不了），可浮出的行数也有上限（floatRows，超了从顶端裁）。所以卡片只放
-// 「标签 + 数值」，长解释留给 /usage-band 的面板；一屏放得下，就不会被裁。
+// 引擎把可浮出的行数限制在 `floatRows`，超出的部分从**顶端**裁掉。所以卡片
+// 必须自己先算好放得下几行：按段落装配，再从末尾整段丢弃，直到高度进预算。
 function floatingCard($, e, metric) {
   var el = $.ui.resolve(e)
   var Box = el.Box
   var Text = el.Text
-  var rows = detailRows(metric, { compact: true })
+  var kept = sectionsOf(detailRows(metric, { compact: true }))
   var maxCols = typeof e.props.floatColumns === 'number' ? e.props.floatColumns : 0
+  var floatRows = typeof e.props.floatRows === 'number' ? e.props.floatRows : 24
+  // 边框上下各占一行；封顶 26，免得一张卡片吃掉半屏。
+  var budget = Math.max(6, Math.min(floatRows, 26) - 2)
   var width = Math.min(CARD_WIDTH, Math.max(44, maxCols - 4))
   var right = maxCols > width ? Math.max(0, Math.round((maxCols - width) / 2)) : 0
-  var kids = [
-    Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true }),
-    Text({ key: 'sp0', children: ' ' }),
-  ]
-  var n = 0
-  for (var i = 0; i < rows.length; i++) {
-    var row = rows[i]
-    n += 1
-    if (row.kind === 'head') {
-      if (i > 0) kids.push(Text({ key: 'g' + n, children: ' ' }))
-      kids.push(Text({ key: 'h' + n, children: row.text, bold: true }))
-    } else if (row.kind === 'row') {
-      kids.push(Text({ key: 'r' + n, children: padLabel(row.label, 16) + row.text }))
-    } else if (row.kind === 'note') {
-      kids.push(Text({ key: 'n' + n, children: row.text, dimColor: true, wrap: 'truncate-end' }))
+
+  function assemble(list) {
+    var kids = [Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true })]
+    for (var i = 0; i < list.length; i++) {
+      var section = list[i]
+      if (i > 0) kids.push(Text({ key: 'g' + i, children: ' ' }))
+      if (section.head) kids.push(Text({ key: 'h' + i, children: section.head, bold: true }))
+      for (var j = 0; j < section.rows.length; j++) {
+        var row = section.rows[j]
+        if (row.kind === 'row') {
+          kids.push(Text({ key: 'r' + i + '_' + j, children: padLabel(row.label, 16) + row.text, wrap: 'truncate-end' }))
+        } else {
+          kids.push(Text({ key: 'n' + i + '_' + j, children: row.text, dimColor: true, wrap: 'truncate-end' }))
+        }
+      }
     }
+    return kids
   }
+
+  // 从末尾整段丢弃：最后一段总是「最近几次」这类可以没有的内容。
+  var kids = assemble(kept)
+  while (kids.length > budget && kept.length > 1) {
+    kept.pop()
+    kids = assemble(kept)
+  }
+  // 只剩一段还超，就一行一行地丢，但第一行永远留下：
+  // 卡片再矮也要看得出这一项是什么。
+  while (kids.length > budget) {
+    var last = kept[kept.length - 1]
+    if (!last || last.rows.length <= 1) break
+    last.rows = last.rows.slice(0, -1)
+    kids = assemble(kept)
+  }
+  if (!kids.length) kids = [Text({ key: 'title', children: PANE_TITLE, bold: true })]
+
   return Box({
     key: 'usage-cell',
     width: 0,
@@ -522,14 +522,14 @@ function floatingCard($, e, metric) {
         right: right,
         width: width,
         // 主题键 'background' 在这个站点解析不出实体色，浮层就透了过去。
-        // 直接给不透明的十六进制：比界面主黑亮一档的灰。
+        // 直接给不透明的十六进制：比界面主黑亮一档的中性灰。
         backgroundColor: '#26262b',
         borderStyle: 'round',
         borderColor: '#3a3a41',
         paddingX: 1,
         paddingY: 0,
         flexDirection: 'column',
-        // 关掉等宽网格：让文字回到界面自己的字体，而不是逐字符对齐的像素格。
+        // 关掉这个站点的等宽网格，文字才是界面字体而不是像素格。
         mono: false,
         children: kids,
       }),
