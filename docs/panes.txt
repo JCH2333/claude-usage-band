@@ -1,37 +1,45 @@
---- /usage-band (overview) ---
-Usage detail - everything at a glance
- 
-the line
-speed                       645 tokens per second
-tokens                      243,212 this session
-cache                       99% of the input served from the prompt cache
-cache left                  51m of a 1-hour lifetime
-first token                 62ms from the request
- 
-press a value on the line
-tok/s  each request, and its recent ones
-tok    every token, split main against subagents
-cache  hit rate, cache tokens, the last miss
-warm   time left, TTL, what drops the cache
-ttft   first-token latency, average and per request
- 
-Close   or type /usage-band rate | tokens | cache | warm | ttft
---- /usage-band cache ---
-Usage detail - prompt cache
- 
-hit rate
-this session                99%
-last request                98.8%
-cache writes                1
- 
-tokens
-served from cache           240,000
-written to cache            3,000
-uncached input              12
- 
-state
-warm now                    yes
-last miss                   none recorded
-below 90%: the request prefix is being written again, at full price.
- 
-Close   or type /usage-band rate | tokens | cache | warm | ttft
+=== 提示行（居中）===
+ 120 格 |tok/s 496 · tok 243k · cache 99% · warm 51m · ttft 66ms|
+  80 格 |tok/s 496 · tok 243k · cache 99% · warm 51m · ttft 66ms|
+  46 格 |tok/s 496 · tok 243k · cache 99% · ttft 66ms|
+
+=== 点击「缓存命中」后的浮窗（桌面端）===
++------------------------------------------------------------+
+| 用量明细 · cache
+|  
+| 命中率
+| 本会话            99%
+| 上一次请求        98.8%
+| 写入缓存次数      1
+|  
+| tokens
+| cache read        240,000
+| cache write       3,000
+| input 未命中      12
+|  
+| 状态
+| 现在是否热        是
+| 上次未命中        无记录
+| 低于 90% 说明前缀正在被整体重写，按全价计。
++------------------------------------------------------------+
+
+=== 再点一次：收起 ===
+收起后单元格宽度 = 0 子节点数 = 0 | ui.open 调用次数 = 0
+
+=== /usage-band（终端面板）===
+  这一行
+  tok/s             496
+  tok               243,212
+  cache             99% 的输入由缓存直接给出
+  warm              51m（TTL 1h）
+  ttft              66ms
+   
+  点一行里的数字看明细
+  tok/s  每次请求的速度，以及最近几次
+  tok    全部 token，主对话与子代理分开
+  cache  命中率、缓存 token、上次未命中的原因
+  warm   还能热多久、有效期、什么会让它失效
+  ttft   首字延迟的平均、最快、最慢
+   
+  关闭   再点一次数字也能收起；也可以 /usage-band 加参数
+（终端里打开了 Pane：{"id":"usage-band","title":"用量明细","focus":true,"closeOnEscape":true,"rows":22}）

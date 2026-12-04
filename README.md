@@ -1,67 +1,53 @@
-# Usage Band
+# Usage Band 用量条
 
-One plain line of numbers under the prompt in Claude Code, and the figures behind each of them one press away.
-
-```text
-tok/s 41.5  |  tok 1.24M  |  cache 96%  |  warm 51m  |  ttft 1.3s
-```
-
-No color, no icon, no bar, no box: five values in the engine's own font. A value that cannot be read yet shows `--`, and a narrow row drops the least important value rather than wrapping:
+Claude Code 提示框正下方居中一行朴素数字，点任意一个数字，在提示框上方浮出明细卡片。
 
 ```text
-120 cols   tok/s 41.5  |  tok 1.24M  |  cache 96%  |  warm 51m  |  ttft 1.3s   ? for shortcuts
- 80 cols   tok/s 41.5  |  tok 1.24M  |  cache 96%  |  warm 51m  |  ttft 1.3s
- 50 cols   tok/s 41.5  |  tok 1.24M  |  cache 96%  |  ttft 1.3s
+tok/s 482 · tok 243k · cache 99% · warm 51m · ttft 67ms
 ```
 
-| Value | What it is |
+无颜色、无图标、无进度条、无边框，只有数字本身；数值单位用 `k`/`M`/`ms`/`m`，字段名保留 `tok/s`、`tok`、`cache`、`warm`、`ttft` 这些通用缩写。宽度不够时按优先级丢值（先 `warm`，再 `ttft`，再 `tok/s`），绝不换行。
+
+| 字段 | 含义 |
 | :- | :- |
-| `tok/s` | Output tokens per second. A finished request counts its API token count over the time from its first token to its last; while one is streaming the value carries `~` and counts text characters as they arrive. A span under 0.2 s shows `--` instead of a meaningless number. |
-| `tok` | Every token the session has handled: uncached input, cache reads, cache writes and output, main conversation and subagents together. |
-| `cache` | The share of that input the prompt cache served, from the API's own `cache_read_input_tokens` against `cache_read + cache_creation + input`. |
-| `warm` | How long the prompt cache stays warm, from the engine's `promptCache.expiresAt`; `cold` once it has lapsed. |
-| `ttft` | First-token latency: from the request leaving the app to the first text, thinking or tool block of the reply. |
+| `tok/s` | 每秒输出 token。已完成的请求用 API 报的 output tokens ÷ 首字到末字的时长；流式中前面带 `~`，按字符估算。跨度不足 0.2 秒显示 `--`。 |
+| `tok` | 本会话处理过的全部 token：未命中输入 + 缓存命中输入 + 写入缓存 + 输出，主对话与子代理合计。 |
+| `cache` | 缓存命中率 = `cache_read_input_tokens` ÷ (`cache_read` + `cache_creation` + `input`)。 |
+| `warm` | 提示缓存还能热多久，取 `promptCache.expiresAt`；过期显示 `cold`。 |
+| `ttft` | 首字延迟：从请求发出到回复里第一个正文/思考/工具块。 |
 
-## The detail pane
+## 点击与浮窗
 
-Press a value and the pane opens on it. `/usage-band` opens an overview of all five; `/usage-band warm` (or `rate`, `tokens`, `cache`, `ttft`) opens that value alone. Each pane holds plain label/value rows: this request against the session, the token split by cache and by main thread against subagents, the last miss and the TTL, the average and fastest first token, and the last six requests.
+* **桌面应用**：点数字 → 提示框上方浮出圆角卡片（`BesidePrompt` 里的绝对定位卡片，真正的浮层，不占侧栏、不挤压对话）；再点同一个数字收起。
+* **终端**：点数字 → 打开 `Pane` 面板（终端没有浮层，面板是它唯一的窗口）。
+* **`/usage-band`**：打开总览；`/usage-band rate|tokens|cache|warm|ttft` 直接展开某一项。
 
-## Where the line sits
+按 `Esc` 或卡片里的“关闭”都能收起。
 
-By default, under the prompt: the mod draws the hint line itself, so its values take presses, and keeps the engine's own hint (`? for shortcuts`) dim at the right when the row has room. A row too narrow drops the least important value first (`warm`, then `ttft`, then `tok/s`) so the numbers that matter never scroll off.
+## 位置与配置
 
-If the hint line under the prompt does not take presses in your app, set **Where the band sits** to `above` in `/config`: the same line then draws its own row in the band over the prompt. **Keep the engine hint** turns the `? for shortcuts` tail off.
+默认在提示框正下方（接管 `PromptHint` 整行，所以能点）。桌面端若该行不吃点击，可在 `/config` 把 **Where the band sits** 改成 `above`，改为画在提示框上方的横带里（`AbovePrompt`）。
 
-## What it reads and what it stores
+## 读取与存储
 
-No network requests, no files read, no personal data collected. The mod reads the engine's own figures — `$.session.usage()` (context, prompt cache), each request's reported usage on `turn.step`, and the event's timing — and stores, in the plugin's own store, four token counters, the last forty requests' numbers and the count of cache writes, under one key per session. It changes nothing the engine sends or draws beyond the one row it draws.
+不发网络请求、不读文件、不收集任何个人信息。只读引擎自己的数字（`$.session.usage()`、每次 `turn.step` 的用量、事件时间），并在插件自己的 store 里按会话保存四个 token 计数、最近 40 次请求的数值和缓存写入次数。所有钩子都原样透传事件。
 
-Every hook passes its event on unchanged; the only things it does are its own drawings, the pane it opens and the `/usage-band` command.
-
-## Install
-
-```bash
-claude --plugin-dir /path/to/claude-usage-band
-```
-
-For a permanent install, the folder carries a one-plugin marketplace (`.claude-plugin/marketplace.json`). Point Claude Code at it once, then install by name:
+## 安装
 
 ```text
-/plugin marketplace add /path/to/claude-usage-band
+/plugin marketplace add <本仓库路径>
 /plugin install usage-band@usage-band-local
 ```
 
-On Claude Code 2.1.275 or later, one line from a hosted repository does both steps: `/plugin install usage-band --marketplace <owner>/<repo>`.
+单次试用：`claude --plugin-dir <本目录>`。需要 Claude Code 2.1.331+（`BesidePrompt` 浮窗）；2.1.287+ 可用提示行与 `Pane`。
 
-Needs Claude Code 2.1.287 or later: the `PromptHint`, `AbovePrompt` and `Pane` render sites, and the `promptCache` figures on `$.session.usage()`.
-
-## Tests
+## 测试
 
 ```bash
-claude plugin test .        # the engine's own kit: 9 tests, no session, no network
-node tests/harness.mjs      # a second, plain-node read of the same figures
+claude plugin test .     # 引擎自带套件，10 个用例，不需要会话和网络
+node tests/sample.mjs    # 打印三种宽度下的一行，和每种浮窗的实际内容
 ```
 
-## License and credits
+## 许可
 
-MIT. Written from scratch; the shape of the `ui.render` hooks and the element table came from reading [Token Weather Usage](https://github.com/augiefra/claude-mods) (Apache-2.0) and Anthropic's `theme-examples` mod. No code is copied from either.
+MIT。写法参考过 Token Weather Usage（Apache-2.0）与官方 theme-examples，未复制代码。

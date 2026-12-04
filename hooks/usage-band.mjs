@@ -1,23 +1,20 @@
-// Usage Band: one plain line of numbers under the prompt.
+// 用量条（Usage Band）：提示框正下方居中一行朴素的中文数字。
 //
-//   tok/s 41.5 | 1.24M tok | 96% cache | 51m warm | 1.3s ttft
+//   tok/s 638 · tok 243k · cache 99% · warm 51m · ttft 70ms
 //
-// Each value is plain text; a press on one opens "Usage detail", a pane with the
-// figures behind that value. No color, no icon, no bar: the numbers alone, set in
-// the engine's own font.
-//
-// Written from scratch after reading two mods for the shape of a ui.render hook,
-// $.ui.resolve and $.ui.invalidate: Token Weather Usage (augiefra/claude-mods,
-// Apache-2.0) and the official theme-examples mod. No code is copied from either.
+// 每个数字都能点：点一下在提示框上方浮出一张卡片，列出这个数背后的明细；再点一次收起。
+// 桌面端用 BesidePrompt 的绝对定位卡片（真正的浮窗，不占侧栏）；终端用 Pane。
+// 全中文，无颜色、无图标、无进度条，只有数字本身。
 
 const PANE = 'usage-band'
-const PANE_TITLE = 'Usage detail'
+const PANE_TITLE = '用量明细'
 const PANE_ROWS = 22
 const STORE_PREFIX = 'usage-band:session:'
 const HISTORY = 40
 const TICK_MS = 1000
 const SAVE_EVERY_MS = 4000
 const METRICS = ['rate', 'tokens', 'cache', 'warm', 'ttft']
+const CARD_WIDTH = 62
 
 let position = 'below'
 let keepHint = true
@@ -26,7 +23,8 @@ let cache = null
 let context = null
 let st = null
 let ticker = null
-let paneMetric = null
+// 浮窗：当前展开的那一项；null 表示收起。
+let openMetric = null
 let lastSig = ''
 let lastColumns = 100
 
@@ -47,8 +45,9 @@ function blankState(startedAt) {
   }
 }
 
-// ---------- Formats ----------
+// ---------- 数字格式 ----------
 
+// 1,234,567：带千分位，用于明细里的精确值。
 function number(n) {
   var v = Math.round(Number(n) || 0)
   var s = String(Math.abs(v))
@@ -60,22 +59,24 @@ function number(n) {
   return (v < 0 ? '-' : '') + s + out
 }
 
-// 940, 12.4k, 1.24M: short enough for one line, exact enough to read.
+// 一行里放得下的短写法：940、12.4k、1.24M。
 function short(n) {
-  if (!Number.isFinite(n) || n < 0) return '0'
-  if (n < 1000) return String(Math.round(n))
-  if (n < 10000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
-  if (n < 1e6) return Math.round(n / 1000) + 'k'
-  if (n < 1e7) return (n / 1e6).toFixed(2).replace(/0$/, '').replace(/\.$/, '') + 'M'
-  return Math.round(n / 1e6) + 'M'
+  var v = Number(n)
+  if (!Number.isFinite(v) || v < 0) return '0'
+  if (v < 1000) return String(Math.round(v))
+  if (v < 10000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
+  if (v < 1e6) return Math.round(v / 1000) + 'k'
+  if (v < 1e7) return (v / 1e6).toFixed(2).replace(/0$/, '').replace(/\.$/, '') + 'M'
+  return Math.round(v / 1e6) + 'M'
 }
 
+// 速率：整数 tok/s。
 function rateText(v) {
   if (!Number.isFinite(v) || v <= 0) return '--'
-  if (v < 10) return v.toFixed(1)
   return String(Math.round(v))
 }
 
+// 毫秒到 "70ms / 1.3s / 12s"。
 function msText(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '--'
   if (ms < 1000) return Math.round(ms) + 'ms'
@@ -83,7 +84,7 @@ function msText(ms) {
   return Math.round(ms / 1000) + 's'
 }
 
-// 51m, 4m12s, 38s, or cold.
+// 缓存剩余：51m、4m12s、38s，或 cold。
 function warmText(nowMs) {
   if (!cache || cache.expiresAt === undefined || cache.expiresAt === null) return '--'
   if (cache.isWarm === false) return 'cold'
@@ -102,7 +103,7 @@ function clockTime(ms) {
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
 }
 
-// The share of this session's input tokens the prompt cache served, 0-100.
+// 本会话输入里，缓存直接命中的比例（0-100）。
 function hitRate() {
   if (!st) return null
   var t = st.total
@@ -123,7 +124,7 @@ function busy() {
   return !!(st && st.live)
 }
 
-// Output tokens per second: the last finished request, or the one in flight.
+// 每秒 token：取最后一次完成的请求，或正在进行的那次。
 function liveRate() {
   if (!st) return null
   if (st.live) {
@@ -141,10 +142,9 @@ function ttftValue() {
   return st.ttft
 }
 
-// ---------- One line ----------
+// ---------- 一行 ----------
 
-// The values, in drawing order. A lower priority is dropped first when the row
-// is too narrow, so ttft goes, then warm, then tok/s.
+// 五个值，按显示顺序。宽度不够时，优先级低的最先被丢掉。
 function segments() {
   var parts = []
   parts.push({ key: 'rate', label: 'tok/s', value: (busy() ? '~' : '') + rateText(liveRate()), priority: 3 })
@@ -166,14 +166,24 @@ function joinSegs(parts, sep) {
   return out
 }
 
-// Every figure the line can show, so a redraw follows a real change and not the clock.
+// 一行真正显示出来的内容，用来决定要不要重绘（时钟自己走不算变化）。
 function lineSignature(columns) {
-  return joinSegs(fit(segments(), columns, '  |  '), '  |  ')
+  return joinSegs(fit(segments(), columns, ' · '), ' · ')
+}
+
+// 按显示宽度估算：中文按 2 格，其余按 1 格。
+function cellWidth(text) {
+  var n = 0
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i)
+    n += c > 0x2e80 && c < 0xfe30 ? 2 : 1
+  }
+  return n
 }
 
 function fit(parts, columns, sep) {
   var kept = parts.slice()
-  while (kept.length > 1 && joinSegs(kept, sep).length > columns) {
+  while (kept.length > 1 && cellWidth(joinSegs(kept, sep)) > columns) {
     var worst = 0
     for (var i = 1; i < kept.length; i++) if (kept[i].priority < kept[worst].priority) worst = i
     kept.splice(worst, 1)
@@ -181,15 +191,13 @@ function fit(parts, columns, sep) {
   return kept
 }
 
-// One request's row: output tokens, the generating span, the speed it gives, the
-// first token, and the whole request. A column with no figure shows "--".
 function stepLine(step, n) {
   var rate = step.rate === null || step.rate === undefined ? '--' : rateText(step.rate) + ' tok/s'
   var ttft = step.ttftMs === null || step.ttftMs === undefined ? '--' : msText(step.ttftMs)
   var gen = step.genMs === null || step.genMs === undefined ? '--' : msText(step.genMs)
   var wall = step.wallMs === null || step.wallMs === undefined ? '--' : msText(step.wallMs)
   var out = step.usage ? number(step.usage.output) : '--'
-  return '#' + n + '   ' + out + ' out   ' + gen + ' gen   ' + rate + '   ttft ' + ttft + '   ' + wall + ' all'
+  return '#' + n + '  ' + out + ' out · ' + gen + ' gen · ' + rate + ' · ttft ' + ttft + ' · ' + wall + ' all'
 }
 
 function recentSteps(limit) {
@@ -199,78 +207,67 @@ function recentSteps(limit) {
 
 function missText() {
   var causes = cache && cache.lastMissCauses
-  if (!causes || causes.length === 0) return 'none recorded'
+  if (!causes || causes.length === 0) return '无记录'
   var seen = {}
   var out = []
+  var names = { model: '换了模型', lapsed: '已过期', prefix: '前缀变了', compaction: '压缩过' }
   for (var i = 0; i < causes.length; i++) {
     var c = causes[i]
-    var name = typeof c === 'string' ? c : c.kind || c.cause || c.reason || 'unknown'
+    var raw = typeof c === 'string' ? c : c.kind || c.cause || c.reason || '未知'
+    var name = names[raw] || raw
     if (!seen[name]) {
       seen[name] = true
       out.push(name)
     }
   }
-  return out.join(', ')
+  return out.join('、')
 }
 
-// ---------- The pane behind a number ----------
+// ---------- 浮窗里的明细 ----------
 
-function detail($, e, metric) {
-  var el = $.ui.resolve(e)
-  var Box = el.Box
-  var Text = el.Text
-  var Button = el.Button
+var TITLES = {
+  overview: '全部数据一览',
+  rate: 'tok/s',
+  tokens: 'tokens',
+  cache: 'cache',
+  warm: 'warm',
+  ttft: 'ttft',
+}
+
+// 生成明细的行（纯文字，标签列对齐）。
+function detailRows(metric) {
   var now = Date.now()
-  var titles = {
-    overview: 'everything at a glance',
-    rate: 'tokens per second',
-    tokens: 'session tokens',
-    cache: 'prompt cache',
-    warm: 'cache lifetime',
-    ttft: 'first-token latency',
-  }
-  // Keys are counted, not derived: two rows may say the same words.
-  var n = 0
-  var seq = function (prefix) {
-    n += 1
-    return prefix + n
-  }
-  function head(text) {
-    return Text({ key: seq('h'), children: text, bold: true })
-  }
-  function row(label, value, dim) {
-    // One column for every label, two spaces of gutter: a table, not a list.
-    var pad = '                            '
-    var gutter = Math.max(1, 28 - label.length)
-    return Text({ key: seq('r'), children: label + pad.slice(0, gutter) + value, dimColor: dim === true })
-  }
-  function blank() {
-    return Text({ key: seq('b'), children: ' ' })
-  }
-  function note(text) {
-    return Text({ key: seq('n'), children: text, dimColor: true })
-  }
-
   var t = st ? st.total : { input: 0, read: 0, write: 0, output: 0 }
   var m = st ? st.main : t
-  var kids = []
-  kids.push(Text({ key: 'title', children: PANE_TITLE + ' - ' + (titles[metric] || 'usage'), bold: true }))
-  kids.push(blank())
+  var rows = []
+
+  function head(text) {
+    rows.push({ kind: 'head', text: text })
+  }
+  function row(label, value) {
+    rows.push({ kind: 'row', label: label, text: String(value) })
+  }
+  function note(text) {
+    rows.push({ kind: 'note', text: text })
+  }
+  function gap() {
+    rows.push({ kind: 'gap', text: '' })
+  }
 
   if (metric === 'overview') {
-    kids.push(head('the line'))
-    kids.push(row('speed', busy() ? '~' + rateText(liveRate()) + ' tokens per second (streaming)' : rateText(liveRate()) + ' tokens per second'))
-    kids.push(row('tokens', number(t.input + t.read + t.write + t.output) + ' this session'))
-    kids.push(row('cache', hitText() + ' of the input served from the prompt cache'))
-    kids.push(row('cache left', warmText(now) + (cache && cache.ttl ? ' of a ' + (cache.ttl === '1h' ? '1-hour' : '5-minute') + ' lifetime' : '')))
-    kids.push(row('first token', ttftValue() === null ? '--' : msText(ttftValue()) + ' from the request'))
-    kids.push(blank())
-    kids.push(head('press a value on the line'))
-    kids.push(note('tok/s  each request, and its recent ones'))
-    kids.push(note('tok    every token, split main against subagents'))
-    kids.push(note('cache  hit rate, cache tokens, the last miss'))
-    kids.push(note('warm   time left, TTL, what drops the cache'))
-    kids.push(note('ttft   first-token latency, average and per request'))
+    head('这一行')
+    row('tok/s', (busy() ? '~' : '') + rateText(liveRate()))
+    row('tok', number(t.input + t.read + t.write + t.output))
+    row('cache', hitText() + ' 的输入由缓存直接给出')
+    row('warm', warmText(now) + (cache && cache.ttl ? '（TTL ' + (cache.ttl === '1h' ? '1h' : '5m') + '）' : ''))
+    row('ttft', ttftValue() === null ? '--' : msText(ttftValue()))
+    gap()
+    head('点一行里的数字看明细')
+    note('tok/s  每次请求的速度，以及最近几次')
+    note('tok    全部 token，主对话与子代理分开')
+    note('cache  命中率、缓存 token、上次未命中的原因')
+    note('warm   还能热多久、有效期、什么会让它失效')
+    note('ttft   首字延迟的平均、最快、最慢')
   }
 
   if (metric === 'rate') {
@@ -280,42 +277,39 @@ function detail($, e, metric) {
       wall += st.steps[i].wallMs || 0
       gen += st.steps[i].genMs || st.steps[i].wallMs || 0
     }
-    kids.push(head('now'))
-    kids.push(row('speed', busy() ? '~' + rateText(liveRate()) + ' tok/s (streaming)' : rateText(liveRate()) + ' tok/s'))
-    kids.push(row('measures', 'output tokens over the time from the first token, per request'))
-    kids.push(blank())
-    kids.push(head('this session'))
-    kids.push(row('output tokens', number(m.output)))
-    kids.push(row('time in requests', wall > 0 ? (wall / 1000).toFixed(1) + 's' : '--'))
-    kids.push(row('time generating', gen > 0 ? (gen / 1000).toFixed(1) + 's' : '--'))
-    kids.push(row('average speed', gen > 0 ? rateText((m.output / gen) * 1000) + ' tok/s' : '--'))
-    kids.push(row('average, whole request', wall > 0 ? rateText((m.output / wall) * 1000) + ' tok/s' : '--'))
-    kids.push(blank())
-    kids.push(head('recent requests'))
-    var steps = recentSteps(6)
-    for (var j = 0; j < steps.length; j++) kids.push(note(stepLine(steps[j], st.steps.length - j)))
-    if (!steps.length) kids.push(note('none yet'))
-    kids.push(blank())
-    kids.push(note('a finished request counts its API token count over the time from its first'))
-    kids.push(note('token to its last; a request still streaming counts characters as they arrive.'))
+    head('现在')
+    row('速度', (busy() ? '~' : '') + rateText(liveRate()) + ' tok/s' + (busy() ? '（生成中）' : ''))
+    row('口径', 'output tokens ÷ 首字到末字的时长')
+    gap()
+    head('本会话')
+    row('output tokens', number(m.output))
+    row('请求总时长', wall > 0 ? (wall / 1000).toFixed(1) + 's' : '--')
+    row('生成总时长', gen > 0 ? (gen / 1000).toFixed(1) + 's' : '--')
+    row('平均速度', gen > 0 ? rateText((m.output / gen) * 1000) + ' tok/s' : '--')
+    row('含等待的平均', wall > 0 ? rateText((m.output / wall) * 1000) + ' tok/s' : '--')
+    gap()
+    head('最近几次（新→旧）')
+    var steps = recentSteps(5)
+    for (var j = 0; j < steps.length; j++) note(stepLine(steps[j], st.steps.length - j))
+    if (!steps.length) note('还没有请求')
   }
 
   if (metric === 'tokens') {
     var sum = t.input + t.read + t.write + t.output
-    kids.push(head('every token the engine handled'))
-    kids.push(row('total', number(sum) + '  (' + short(sum) + ')'))
-    kids.push(row('  uncached input', number(t.input)))
-    kids.push(row('  input from cache', number(t.read)))
-    kids.push(row('  input written', number(t.write)))
-    kids.push(row('  output', number(t.output)))
-    kids.push(blank())
-    kids.push(head('split'))
-    kids.push(row('main conversation', number(m.input + m.read + m.write + m.output)))
-    kids.push(row('subagents', number(t.input - m.input + (t.read - m.read) + (t.write - m.write) + (t.output - m.output)) + (st && st.agents ? '  (' + st.agents + ' requests)' : '')))
-    kids.push(row('context now', context && Number(context.tokens) ? number(context.tokens) + (context.window ? ' of ' + short(context.window) + ' (' + Math.round((100 * context.tokens) / context.window) + '%)' : '') : '--'))
-    kids.push(blank())
-    kids.push(note('cache reads bill at a tenth of the input price, cache writes at a quarter more;'))
-    kids.push(note('the total here counts tokens, not dollars.'))
+    head('全部 tokens')
+    row('合计', number(sum) + '（' + short(sum) + '）')
+    row('  input 未命中', number(t.input))
+    row('  input 命中缓存', number(t.read))
+    row('  input 写入缓存', number(t.write))
+    row('  output', number(t.output))
+    gap()
+    head('分账')
+    row('主对话', number(m.input + m.read + m.write + m.output))
+    row('子代理', number(t.input - m.input + (t.read - m.read) + (t.write - m.write) + (t.output - m.output)) + (st && st.agents ? '（' + st.agents + ' 次请求）' : ''))
+    row('当前上下文', context && Number(context.tokens) ? number(context.tokens) + (context.window ? ' / ' + short(context.window) + '（' + Math.round((100 * context.tokens) / context.window) + '%）' : '') : '--')
+    gap()
+    note('cache read 按 input 价的一成计费，cache write 略贵；')
+    note('这里数的是 token，不是钱。')
   }
 
   if (metric === 'cache') {
@@ -325,35 +319,35 @@ function detail($, e, metric) {
       var asked = (last.usage.read || 0) + (last.usage.write || 0) + (last.usage.input || 0)
       if (asked > 0) lastPct = ((last.usage.read / asked) * 100).toFixed(1) + '%'
     }
-    kids.push(head('hit rate'))
-    kids.push(row('this session', hitText()))
-    kids.push(row('last request', lastPct))
-    kids.push(row('cache writes', String(st ? st.rewrites : 0)))
-    kids.push(blank())
-    kids.push(head('tokens'))
-    kids.push(row('served from cache', number(t.read)))
-    kids.push(row('written to cache', number(t.write)))
-    kids.push(row('uncached input', number(t.input)))
-    kids.push(blank())
-    kids.push(head('state'))
-    kids.push(row('warm now', cache ? (cache.isWarm ? 'yes' : 'no') : '--'))
-    kids.push(row('last miss', missText()))
-    kids.push(note('below 90%: the request prefix is being written again, at full price.'))
+    head('命中率')
+    row('本会话', hitText())
+    row('上一次请求', lastPct)
+    row('写入缓存次数', String(st ? st.rewrites : 0))
+    gap()
+    head('tokens')
+    row('cache read', number(t.read))
+    row('cache write', number(t.write))
+    row('input 未命中', number(t.input))
+    gap()
+    head('状态')
+    row('现在是否热', cache ? (cache.isWarm ? '是' : '否') : '--')
+    row('上次未命中', missText())
+    note('低于 90% 说明前缀正在被整体重写，按全价计。')
   }
 
   if (metric === 'warm') {
-    kids.push(head('prompt cache'))
-    kids.push(row('time left', warmText(now)))
-    kids.push(row('expires at', cache && cache.expiresAt ? clockTime(cache.expiresAt) + '   (' + clockTime(now) + ' now)' : '--'))
-    kids.push(row('lifetime (ttl)', cache ? (cache.ttl === '1h' ? '1 hour, as a subscription keeps it' : '5 minutes, as an api key keeps it') : '--'))
-    kids.push(row('state', cache ? (cache.isWarm ? 'warm' : 'cold') : '--'))
-    kids.push(row('tokens to rewrite', cache && cache.recacheTokens ? number(cache.recacheTokens) : '--'))
-    if (st && st.compactedAt) kids.push(row('last compact', clockTime(st.compactedAt)))
-    kids.push(blank())
-    kids.push(head('what keeps it warm'))
-    kids.push(note('any request pushes the expiry back; a read costs a tenth of the input price'))
-    kids.push(note('a model change drops the cache: the next request writes it again in full'))
-    kids.push(note('a compact writes a new, smaller cache'))
+    head('prompt cache')
+    row('剩余', warmText(now))
+    row('到期时刻', cache && cache.expiresAt ? clockTime(cache.expiresAt) + '（现在 ' + clockTime(now) + '）' : '--')
+    row('有效期', cache ? (cache.ttl === '1h' ? '1 小时（订阅默认）' : '5 分钟（API key 默认）') : '--')
+    row('状态', cache ? (cache.isWarm ? '热' : '已过期') : '--')
+    row('需要重写的 token', cache && cache.recacheTokens ? number(cache.recacheTokens) : '--')
+    if (st && st.compactedAt) row('上次压缩', clockTime(st.compactedAt))
+    gap()
+    head('什么会让它失效')
+    note('每次请求都会把到期时间往后推；读一次只按一成价钱算')
+    note('换模型会丢掉缓存，下一次请求要整体重写')
+    note('压缩会写出一份更小的新缓存')
   }
 
   if (metric === 'ttft') {
@@ -361,52 +355,110 @@ function detail($, e, metric) {
     for (var k = 0; k < (st ? st.steps.length : 0); k++) {
       if (st.steps[k].ttftMs !== null) values.push(st.steps[k].ttftMs)
     }
-    var sum2 = 0
-    for (var q = 0; q < values.length; q++) sum2 += values[q]
-    kids.push(head('first token'))
-    kids.push(row('this request', ttftValue() === null ? '--' : msText(ttftValue()) + (busy() ? '  (in flight)' : '')))
-    kids.push(row('average', values.length ? msText(sum2 / values.length) : '--'))
-    kids.push(row('fastest', values.length ? msText(Math.min.apply(null, values)) : '--'))
-    kids.push(row('slowest', values.length ? msText(Math.max.apply(null, values)) : '--'))
-    kids.push(row('measured', String(values.length) + ' requests'))
-    kids.push(blank())
-    kids.push(head('recent requests'))
-    var recent = recentSteps(6)
-    for (var w = 0; w < recent.length; w++) kids.push(note(stepLine(recent[w], st.steps.length - w)))
-    if (!recent.length) kids.push(note('none yet'))
-    kids.push(blank())
-    kids.push(note('from the request leaving the app to the first text, thinking or tool block.'))
+    var total = 0
+    for (var q = 0; q < values.length; q++) total += values[q]
+    head('ttft')
+    row('这一次', ttftValue() === null ? '--' : msText(ttftValue()) + (busy() ? '（进行中）' : ''))
+    row('平均', values.length ? msText(total / values.length) : '--')
+    row('最快', values.length ? msText(Math.min.apply(null, values)) : '--')
+    row('最慢', values.length ? msText(Math.max.apply(null, values)) : '--')
+    row('样本数', String(values.length) + ' 次')
+    gap()
+    head('最近几次（新→旧）')
+    var recent = recentSteps(5)
+    for (var w = 0; w < recent.length; w++) note(stepLine(recent[w], st.steps.length - w))
+    if (!recent.length) note('还没有请求')
+    gap()
+    note('从请求发出，到回复里第一个正文、思考或工具块出现。')
   }
 
-  kids.push(blank())
-  kids.push(
-    Box({
-      key: 'actions',
-      flexDirection: 'row',
-      columnGap: 2,
-      children: [
-        Button({ key: 'close', label: 'Close', hotkey: 'x', onPress: function () { return closePane($) } }),
-        Text({ key: 'space', children: '   ' }),
-        Text({ key: 'hint', children: 'or type /usage-band rate | tokens | cache | warm | ttft', dimColor: true }),
-      ],
-    }),
-  )
-  return Box({ key: 'detail', flexDirection: 'column', children: kids })
+  return rows
 }
 
-// ---------- The line itself ----------
+// ---------- 画：一行、浮窗、终端面板 ----------
 
-function band($, e, columns, trailer) {
+// 标签列宽（按显示格算，中文两格）。
+function padLabel(label, width) {
+  var w = cellWidth(label)
+  var pad = ''
+  for (var i = w; i < width; i++) pad += ' '
+  return label + pad
+}
+
+// 把明细行画成节点。withActions 时补一行关闭按钮（终端面板用）。
+function drawRows($, e, rows, opts) {
+  var el = $.ui.resolve(e)
+  var Box = el.Box
+  var Text = el.Text
+  var kids = []
+  var n = 0
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    n += 1
+    if (row.kind === 'gap') {
+      kids.push(Text({ key: 'g' + n, children: ' ' }))
+    } else if (row.kind === 'head') {
+      kids.push(Text({ key: 'h' + n, children: row.text, bold: true }))
+    } else if (row.kind === 'row') {
+      kids.push(Text({ key: 'r' + n, children: padLabel(row.label, 18) + row.text }))
+    } else {
+      kids.push(Text({ key: 'n' + n, children: row.text, dimColor: true }))
+    }
+  }
+  if (opts && opts.withClose) {
+    kids.push(Text({ key: 'gapx', children: ' ' }))
+    kids.push(
+      Box({
+        key: 'actions',
+        flexDirection: 'row',
+        children: [
+          el.Button({ key: 'close', label: '关闭', hotkey: 'x', onPress: function () { return closePane($) } }),
+          Text({ key: 'sp', children: '   ' }),
+          Text({ key: 'hint', children: '再点一次数字也能收起；也可以 /usage-band 加参数', dimColor: true }),
+        ],
+      }),
+    )
+  }
+  return kids
+}
+
+// 桌面端浮窗：绝对定位的卡片，贴在提示框上方，不占任何布局。
+function floatingCard($, e, metric) {
+  var el = $.ui.resolve(e)
+  var Box = el.Box
+  var Text = el.Text
+  var rows = detailRows(metric)
+  var maxCols = typeof e.props.floatColumns === 'number' ? e.props.floatColumns : 0
+  var right = maxCols > CARD_WIDTH ? Math.max(0, Math.round((maxCols - CARD_WIDTH) / 2)) : 0
+  return Box({
+    key: 'usage-cell',
+    width: 0,
+    children: [
+      Box({
+        key: 'usage-card',
+        position: 'absolute',
+        anchor: 'above',
+        bottom: 1,
+        right: right,
+        width: CARD_WIDTH,
+        borderStyle: 'round',
+        paddingX: 1,
+        flexDirection: 'column',
+        children: [Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true }), Text({ key: 'sp0', children: ' ' })].concat(drawRows($, e, rows)),
+      }),
+    ],
+  })
+}
+
+// 一行：整行居中，值用纯文字按钮（点击切换浮窗）。
+function band($, e, columns) {
   var el = $.ui.resolve(e)
   var Box = el.Box
   var Text = el.Text
   var Button = el.Button
-  var sep = '  |  '
+  var sep = ' · '
   var parts = segments()
-  var tail = trailer()
   var kept = fit(parts, Math.max(12, columns), sep)
-  var left = columns - joinSegs(kept, sep).length - 3
-  if (tail && left < tail.length) tail = ''
   lastColumns = columns
   lastSig = joinSegs(kept, sep)
   var kids = []
@@ -417,39 +469,54 @@ function band($, e, columns, trailer) {
         key: part.key,
         label: segText(part),
         plain: true,
+        dimColor: openMetric !== part.key,
         onPress: function () {
-          return openPane($, part.key)
+          return toggle($, part.key)
         },
       }),
     )
   })
-  if (tail) {
-    var room = columns - joinSegs(kept, sep).length - 3
-    if (room >= 10) {
-      kids.push(Text({ key: 'tailsep', children: '   ', dimColor: true }))
-      kids.push(Text({ key: 'tail', children: tail, dimColor: true }))
-    }
-  }
-  return Box({ key: 'usage-band', flexDirection: 'row', columnGap: 0, alignItems: 'center', children: kids })
+  return Box({
+    key: 'usage-band',
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    children: kids,
+  })
 }
 
-async function openPane($, metric) {
-  paneMetric = metric
-  try {
-    await $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true, rows: PANE_ROWS })
-  } catch (err) {
-    $.ui.toast('usage-band: the detail pane did not open (' + String(err) + ')')
+async function toggle($, metric) {
+  if (openMetric === metric) {
+    openMetric = null
+    try {
+      await $.ui.close({ id: PANE })
+    } catch (err) {
+      // 没开面板，忽略。
+    }
+    $.ui.invalidate('ui.render')
     return
+  }
+  openMetric = metric
+  try {
+    var surface = await $.session.surface()
+    if (surface !== 'desktop') {
+      await $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true, rows: PANE_ROWS })
+    }
+  } catch (err) {
+    await $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true, rows: PANE_ROWS }).catch(function () {})
   }
   $.ui.invalidate('ui.render')
 }
 
 async function closePane($) {
+  openMetric = null
   try {
     await $.ui.close({ id: PANE })
   } catch (err) {
     return
   }
+  $.ui.invalidate('ui.render')
 }
 
 async function save($) {
@@ -474,8 +541,7 @@ async function save($) {
   }
 }
 
-// ---------- The mod ----------
-
+// ---------- 插件入口 ----------
 
 export function register(on, options) {
   function pick(v) {
@@ -490,7 +556,7 @@ export function register(on, options) {
     st = blankState()
     cache = null
     context = null
-    paneMetric = null
+    openMetric = null
     lastSig = ''
     try {
       var usage = await $.session.usage()
@@ -508,8 +574,6 @@ export function register(on, options) {
     if (st.id) {
       try {
         var saved = await $.store.get(STORE_PREFIX + st.id)
-        // `/clear` keeps the id and starts the figures over: restore only the save
-        // that belongs to this start.
         var same = saved && typeof saved === 'object' && (saved.startedAt === undefined || saved.startedAt === st.startedAt)
         if (saved && typeof saved === 'object' && saved.total && same) {
           st.total = {
@@ -535,17 +599,14 @@ export function register(on, options) {
       }
     }
     try {
-      await $.command.register({ name: 'usage-band', description: 'Open the usage detail pane (rate, tokens, cache, warm, ttft)' })
+      await $.command.register({ name: 'usage-band', description: '打开用量明细浮窗（tok/s / tokens / cache / warm / ttft）' })
     } catch (err) {
-      // A surface that takes no commands still draws the line.
+      // 不接命令的面照样画这一行。
     }
-    // Every second: the warm countdown and a streaming request's live speed move.
-    // A redraw only when a drawn figure changed, so an idle session stays quiet.
+    // 每秒检查一次：缓存倒计时在走、流式请求的速度在变。
     ticker = $.clock.every(TICK_MS, async function () {
-      // Only what the row actually shows: a value dropped for want of width
-      // must not wake the redraw every second.
       var sig = lineSignature(lastColumns)
-      if (sig !== lastSig) {
+      if (sig !== lastSig || openMetric !== null) {
         lastSig = sig
         $.ui.invalidate('ui.render')
       }
@@ -562,8 +623,6 @@ export function register(on, options) {
     return next(e)
   })
 
-  // One model request, streamed: when the first block arrived, how long the
-  // request took, and what the API says it cost.
   on('turn.step', async function* ($, e, next) {
     var isMain = e.agentId === undefined
     var startedAt = Date.now()
@@ -586,7 +645,7 @@ export function register(on, options) {
         yield chunk
       }
     } catch (err) {
-      // A stream cut short: the step still counts what the API reported.
+      // 流被打断：仍然记下 API 报的用量。
     }
     var result = null
     try {
@@ -623,7 +682,7 @@ export function register(on, options) {
             genMs: gen,
             ttftMs: firstAt === null ? null : firstAt - startedAt,
             usage: u,
-            // A span under a fifth of a second says nothing about speed.
+            // 不足 200 毫秒的跨度读不出速度。
             rate: u.output > 0 && gen >= 200 ? (u.output / gen) * 1000 : null,
             model: used.model || e.model || '',
           })
@@ -663,9 +722,6 @@ export function register(on, options) {
     return next(e)
   })
 
-  // A compaction: from now on the next request writes a new, smaller cache.
-  // The `.catch` is the fail-open handler a gating hook needs: a throw here must
-  // let the compaction through, not swallow the event.
   on('session.compact', async function ($, e, next) {
     var result = await next(e)
     if (e.agentId === undefined && st) {
@@ -677,40 +733,57 @@ export function register(on, options) {
     return next.called ? next(e) : undefined
   })
 
-  // /usage-band opens the pane on the value named, or on the whole line.
   on('command.run', { command: 'usage-band' }, async function ($, e) {
     var asked = String(e.args || '').trim().toLowerCase()
     var metric = METRICS.indexOf(asked) >= 0 ? asked : 'overview'
-    await openPane($, metric)
-    return { text: 'Opened Usage detail.' }
+    openMetric = metric
+    try {
+      await $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true, rows: PANE_ROWS })
+      $.ui.invalidate('ui.render')
+      return { text: '已打开用量明细。' }
+    } catch (err) {
+      $.ui.invalidate('ui.render')
+      return { text: '明细已展开在提示框上方。' }
+    }
   })
 
-  // Someone closed the pane, by its mark, its Close button or Esc: forget the value
-  // it showed. The close itself always goes through.
   on('ui.close', { id: PANE }, async function ($, e, next) {
-    paneMetric = null
+    openMetric = null
     $.ui.invalidate('ui.render')
     return next(e)
   }).catch(function ($, e, next) {
     return next.called ? next(e) : undefined
   })
 
+  // 终端与移动端：面板
   on('ui.render', { component: 'Pane' }, async function ($, e, next) {
     if (e.requestId !== PANE) return next(e)
-    return detail($, e, paneMetric || 'rate')
+    var rows = detailRows(openMetric || 'overview')
+    var el = $.ui.resolve(e)
+    return el.Box({ key: 'detail', flexDirection: 'column', children: drawRows($, e, rows, { withClose: true }) })
   })
 
+  // 桌面端：提示框旁边的浮窗（绝对定位卡片，收起时宽度 0）
+  on('ui.render', { component: 'BesidePrompt' }, async function ($, e, next) {
+    if (position !== 'below') return next(e)
+    if (e.props.maxColumns < 1) return next(e)
+    var el = $.ui.resolve(e)
+    if (!openMetric) return el.Box({ key: 'usage-cell', width: 0, children: [] })
+    return floatingCard($, e, openMetric)
+  })
+
+  // 提示框正下方的一行，横向居中。整行都是我们的字，不再拼引擎的提示。
+  on('ui.render', { component: 'PromptHint' }, async function ($, e, next) {
+    if (position !== 'below') return next(e)
+    var columns = 100
+    if (e.viewport && typeof e.viewport.columns === 'number') columns = e.viewport.columns
+    return band($, e, Math.max(20, columns))
+  })
+
+  // 上方的横带（备用位置）
   on('ui.render', { component: 'AbovePrompt' }, async function ($, e, next) {
     if (position !== 'above') return next(e)
     if (e.props.hasSurvey) return next(e)
-    return band($, e, Math.max(24, e.props.bodyColumns || 80), function () { return '' })
-  })
-
-  on('ui.render', { component: 'PromptHint' }, async function ($, e, next) {
-    if (position !== 'below') return next(e)
-    var columns = 80
-    if (e.viewport && typeof e.viewport.columns === 'number') columns = e.viewport.columns
-    var hint = keepHint && typeof e.props.hint === 'string' ? e.props.hint : ''
-    return band($, e, Math.max(24, columns), function () { return hint })
+    return band($, e, Math.max(24, e.props.bodyColumns || 80))
   })
 }
