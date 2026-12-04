@@ -1,6 +1,6 @@
 {
   "name": "usage-band",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "displayName": "Usage Band 用量条",
   "description": "提示框正下方居中一行：tok/s、tokens、cache 命中率、缓存剩余、首字延迟。点数字在提示框上方浮出明细卡片；全中文、无颜色无图标。",
   "author": {

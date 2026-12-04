@@ -279,7 +279,8 @@ test('浮层高度跟着 floatRows 收：超了从末尾整段丢弃，不会被
       const card = await beside.find({ key: 'usage-card' })
       const rows = ((card?.props.children || []) as any[]).length
       // 边框占两行，内容必须进 floatRows - 2。
-      expect(rows).toBeLessThanOrEqual(Math.min(floatRows, 26) - 2)
+      // 边框两行 + 上下内边距各一行，内容必须进剩余空间。
+      expect(rows).toBeLessThanOrEqual(Math.min(floatRows, 34) - 4)
       // 标题永远在，不会被丢。
       await beside.unmount()
     }

@@ -438,6 +438,12 @@ function drawRows($, e, rows, opts) {
   return kids
 }
 
+function repeat(ch, n) {
+  var out = ''
+  for (var i = 0; i < n; i++) out += ch
+  return out
+}
+
 // 把明细切成段落：每个 head 开一段，段内是它的行。
 function sectionsOf(rows) {
   var sections = []
@@ -462,8 +468,11 @@ function sectionsOf(rows) {
 
 // 桌面端浮窗：绝对定位的卡片，贴在提示框上方，不占任何布局。
 //
-// 引擎把可浮出的行数限制在 `floatRows`，超出的部分从**顶端**裁掉。所以卡片
-// 必须自己先算好放得下几行：按段落装配，再从末尾整段丢弃，直到高度进预算。
+// 这个站点能把卡片从顶端裁掉（见 floatRows），而界面字体的行高我们改不了。
+// 所以按「成本」排版：边框两行、内边距上下各一行、标题、段间空行都算进行高，
+// 剩下的才是能给数据用的行数；不够就从末尾整段丢弃。
+//
+// 留白优先于信息量：宁可少列两行，也不要挤成一团。
 function floatingCard($, e, metric) {
   var el = $.ui.resolve(e)
   var Box = el.Box
@@ -471,21 +480,40 @@ function floatingCard($, e, metric) {
   var kept = sectionsOf(detailRows(metric, { compact: true }))
   var maxCols = typeof e.props.floatColumns === 'number' ? e.props.floatColumns : 0
   var floatRows = typeof e.props.floatRows === 'number' ? e.props.floatRows : 24
-  // 边框上下各占一行；封顶 26，免得一张卡片吃掉半屏。
-  var budget = Math.max(6, Math.min(floatRows, 26) - 2)
+
+  var PAD_Y = 1 // 上下各留一行空白
+  var BORDER = 2 // 上下两条边框
+  // 可用的内容行数：上限 34（真机常见的浮层高度够放这些），再扣边框与内边距。
+  var room = Math.max(3, Math.min(floatRows, 34) - BORDER - PAD_Y * 2)
+
   var width = Math.min(CARD_WIDTH, Math.max(44, maxCols - 4))
   var right = maxCols > width ? Math.max(0, Math.round((maxCols - width) / 2)) : 0
 
+  // 每段放几行，取决于还剩多少空间：空间充裕就全给，紧张时先压到三行。
+  function trimSections(list, perSection) {
+    var out = []
+    for (var i = 0; i < list.length; i++) {
+      out.push({ head: list[i].head, rows: list[i].rows.slice(0, perSection) })
+    }
+    return out
+  }
+
   function assemble(list) {
-    var kids = [Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true })]
+    // 标题、空行，然后每段：段标题 + 行，段与段之间一个空行。
+    var kids = [Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true }), Text({ key: 'tspace', children: ' ' })]
     for (var i = 0; i < list.length; i++) {
       var section = list[i]
       if (i > 0) kids.push(Text({ key: 'g' + i, children: ' ' }))
-      if (section.head) kids.push(Text({ key: 'h' + i, children: section.head, bold: true }))
+      // 段标题加一条下划线式的分隔，比空一行省地方，也比纯文字清楚。
+      if (section.head) {
+        // 分隔线撑到卡片内宽，读起来像一张表而不是一堆字。
+        var fill = Math.max(2, width - 4 - cellWidth(section.head) - 3)
+        kids.push(Text({ key: 'h' + i, children: '── ' + section.head + ' ' + repeat('-', fill), dimColor: true }))
+      }
       for (var j = 0; j < section.rows.length; j++) {
         var row = section.rows[j]
         if (row.kind === 'row') {
-          kids.push(Text({ key: 'r' + i + '_' + j, children: padLabel(row.label, 16) + row.text, wrap: 'truncate-end' }))
+          kids.push(Text({ key: 'r' + i + '_' + j, children: padLabel(row.label, 14) + row.text, wrap: 'truncate-end' }))
         } else {
           kids.push(Text({ key: 'n' + i + '_' + j, children: row.text, dimColor: true, wrap: 'truncate-end' }))
         }
@@ -494,19 +522,30 @@ function floatingCard($, e, metric) {
     return kids
   }
 
-  // 从末尾整段丢弃：最后一段总是「最近几次」这类可以没有的内容。
-  var kids = assemble(kept)
-  while (kids.length > budget && kept.length > 1) {
-    kept.pop()
-    kids = assemble(kept)
+  // 先按每段 6 行试装（一般等价于全给），装不下再逐档收紧。
+  var perSection = 6
+  var list = trimSections(kept, perSection)
+  var kids = assemble(list)
+  while (kids.length > room && perSection > 2) {
+    perSection -= 1
+    list = trimSections(kept, perSection)
+    kids = assemble(list)
   }
-  // 只剩一段还超，就一行一行地丢，但第一行永远留下：
-  // 卡片再矮也要看得出这一项是什么。
-  while (kids.length > budget) {
-    var last = kept[kept.length - 1]
-    if (!last || last.rows.length <= 1) break
-    last.rows = last.rows.slice(0, -1)
-    kids = assemble(kept)
+  // 整段丢弃：最后一段总是「最近几次」这类可以没有的内容。
+  while (kids.length > room && list.length > 1) {
+    list.pop()
+    kids = assemble(list)
+  }
+  // 还超就一行一行丢，但标题下的第一段第一行永远留下。
+  while (kids.length > room && list.length) {
+    var last = list[list.length - 1]
+    if (!last || last.rows.length <= 1) {
+      if (list.length > 1) list.pop()
+      else break
+    } else {
+      last.rows = last.rows.slice(0, -1)
+    }
+    kids = assemble(list)
   }
   if (!kids.length) kids = [Text({ key: 'title', children: PANE_TITLE, bold: true })]
 
@@ -526,8 +565,8 @@ function floatingCard($, e, metric) {
         backgroundColor: '#26262b',
         borderStyle: 'round',
         borderColor: '#3a3a41',
-        paddingX: 1,
-        paddingY: 0,
+        paddingX: 2,
+        paddingY: PAD_Y,
         flexDirection: 'column',
         // 关掉这个站点的等宽网格，文字才是界面字体而不是像素格。
         mono: false,
