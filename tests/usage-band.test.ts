@@ -286,3 +286,131 @@ test('浮层高度跟着 floatRows 收：超了从末尾整段丢弃，不会被
     }
   }
 })
+// ---------- 会话平均值与重启留存 ----------
+
+// 一次请求：先等 ttft，再按给定的生成时长吐字符，最后报 usage。
+function timedStep(on: any, opts: any) {
+  on('turn.step', async function* () {
+    await new Promise((r) => setTimeout(r, opts.ttft ?? 20))
+    yield { kind: 'text', index: 0, text: 'x'.repeat(40) }
+    await new Promise((r) => setTimeout(r, opts.gen ?? 250))
+    return {
+      turnId: 't',
+      index: 0,
+      answer: 'ok',
+      toolUses: [],
+      stopReason: 'end_turn',
+      usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0, output_tokens: opts.out, model: 'claude-opus-5-5' },
+    }
+  })
+}
+
+test('tok/s 与首字延迟显示会话平均值，而不是上一次的值', async ($, on) => {
+  world(on)
+  // 两次请求用两套参数：先慢后快。stub 必须在第一次调用 $ 之前一次性注册好。
+  const plans = [
+    { ttft: 40, gen: 900, out: 100 },
+    { ttft: 20, gen: 120, out: 900 },
+  ]
+  let call = 0
+  on('turn.step', async function* () {
+    const p = plans[Math.min(call++, plans.length - 1)]
+    await new Promise((r) => setTimeout(r, p.ttft))
+    yield { kind: 'text', index: 0, text: 'x'.repeat(40) }
+    await new Promise((r) => setTimeout(r, p.gen))
+    return {
+      turnId: 't', index: 0, answer: 'ok', toolUses: [], stopReason: 'end_turn',
+      usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0, output_tokens: p.out, model: 'claude-opus-5-5' },
+    }
+  })
+  await $.session.start(START)
+  await request($)
+  const first = await hint($, 'desktop')
+  const firstRate = Number(((await first.find({ key: 'rate' }))?.text || '').replace(/\D/g, ''))
+  await first.unmount()
+  await request($)
+  const second = await hint($, 'desktop')
+  const secondRate = Number(((await second.find({ key: 'rate' }))?.text || '').replace(/\D/g, ''))
+  const ttft = ((await second.find({ key: 'ttft' }))?.text || '')
+  await second.unmount()
+  // 第一次慢、第二次快：平均值应比第一次高，但远低于第二次的瞬时值。
+  expect(firstRate).toBeGreaterThan(0)
+  expect(secondRate).toBeGreaterThan(firstRate)
+  const instant = (900 / 120) * 1000
+  expect(secondRate).toBeLessThan(instant * 0.75)
+  // 平均首字延迟落在 20~40ms，而不是直接等于 20ms。
+  const ms = Number(ttft.replace(/[^0-9]/g, ''))
+  expect(ms).toBeGreaterThanOrEqual(20)
+  expect(ms).toBeLessThanOrEqual(40)
+})
+
+test('重启后 token 总量与平均值接着算', async ($, on) => {
+  const savedAt = USAGE.startedAt
+  world(on, {
+    store: {
+      'usage-band:session:session-1': {
+        at: Date.now(),
+        startedAt: savedAt,
+        total: { input: 100, read: 800000, write: 20000, output: 3000 },
+        main: { input: 100, read: 800000, write: 20000, output: 3000 },
+        steps: [],
+        agents: 0,
+        rewrites: 4,
+        rate: 40,
+        ttft: 1200,
+        sumOutput: 3000,
+        sumGenMs: 60000,
+        sumWallMs: 90000,
+        sumTtftMs: 3600,
+        ttftCount: 3,
+      },
+    },
+  })
+  await $.session.start(START)
+  const ui = await hint($, 'desktop')
+  expect((await ui.find({ key: 'tokens' }))?.text).toContain('823k')
+  // 3000 / 60000ms = 50 tok/s，来自存档而不是最后一次请求的 40。
+  expect((await ui.find({ key: 'rate' }))?.text).toContain('50')
+  // 3600ms / 3 = 1200ms
+  expect((await ui.find({ key: 'ttft' }))?.text).toContain('1.2s')
+  await ui.unmount()
+})
+
+test('重启后缓存剩余时间照样算：到期时刻是绝对的', async ($, on) => {
+  const left = 40 * 60000
+  world(on, {
+    store: {
+      'usage-band:session:session-1': {
+        at: Date.now(),
+        startedAt: USAGE.startedAt,
+        total: { input: 10, read: 100, write: 0, output: 10 },
+        cacheExpiresAt: Date.now() + left,
+        cacheTtl: '1h',
+      },
+    },
+  })
+  await $.session.start(START)
+  const ui = await hint($, 'desktop')
+  const warm = (await ui.find({ key: 'warm' }))?.text || ''
+  // 引擎这次没有给读数，靠存档里的绝对时刻算出约 40m。
+  expect(warm).toMatch(/缓存时间 3\dm|缓存时间 40m/)
+  await ui.unmount()
+})
+
+test('缓存在重启时已过期就显示 cold，不硬撑', async ($, on) => {
+  world(on, {
+    store: {
+      'usage-band:session:session-1': {
+        at: Date.now(),
+        startedAt: USAGE.startedAt,
+        total: { input: 10, read: 100, write: 0, output: 10 },
+        cacheExpiresAt: Date.now() - 60000,
+        cacheTtl: '1h',
+      },
+    },
+  })
+  await $.session.start(START)
+  const ui = await hint($, 'desktop')
+  expect((await ui.find({ key: 'warm' }))?.text).toContain('cold')
+  await ui.unmount()
+})

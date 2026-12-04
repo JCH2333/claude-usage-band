@@ -37,11 +37,21 @@ function blankState(startedAt) {
     main: { input: 0, read: 0, write: 0, output: 0 },
     agents: 0,
     steps: [],
+    // 会话级累加量：平均值由它们相除得出，而不是拿「上一次请求」冒充。
+    sumOutput: 0,
+    sumGenMs: 0,
+    sumWallMs: 0,
+    sumTtftMs: 0,
+    ttftCount: 0,
+    // 最近一次请求的瞬时值，浮窗里单独列。
     rate: null,
     ttft: null,
     live: null,
     compactedAt: 0,
     rewrites: 0,
+    // 缓存到期时刻是绝对时间（epoch ms），重启后照旧有效，倒计时接着走。
+    cacheExpiresAt: null,
+    cacheTtl: null,
   }
 }
 
@@ -124,18 +134,32 @@ function busy() {
   return !!(st && st.live)
 }
 
-// 每秒 token：取最后一次完成的请求，或正在进行的那次。
-function liveRate() {
-  if (!st) return null
-  if (st.live) {
-    var from = st.live.firstAt || st.live.startedAt
-    var elapsed = (Date.now() - from) / 1000
-    if (elapsed < 0.4) return null
-    return st.live.chars / 3.7 / elapsed
-  }
-  return st.rate
+// 会话平均输出速度：累计输出 token ÷ 累计生成时长（首字到末字）。
+// 这样做和 ccusage、ccstatusline 一类工具的口径一致：显示会话的整体表现，
+// 而不是被最后一次请求的抖动带跑（一次快、一次慢，读数就跳）。
+function avgRate() {
+  if (!st || !(st.sumGenMs > 0) || !(st.sumOutput > 0)) return st && st.rate
+  return (st.sumOutput / st.sumGenMs) * 1000
 }
 
+// 正在流式输出时另给一个瞬时值：字符数按约 3.7 字符/token 折算。
+function liveRate() {
+  if (st && st.live) {
+    var from = st.live.firstAt || st.live.startedAt
+    var elapsed = (Date.now() - from) / 1000
+    if (elapsed >= 0.4) return st.live.chars / 3.7 / elapsed
+  }
+  return null
+}
+
+// 会话平均首字延迟：所有测到首字的请求取算术平均。
+function avgTtft() {
+  if (!st) return null
+  if (st.ttftCount > 0 && st.sumTtftMs > 0) return st.sumTtftMs / st.ttftCount
+  return st.ttft
+}
+
+// 这一次（或最近一次）的首字延迟，供浮窗对照。
 function ttftValue() {
   if (!st) return null
   if (st.live && st.live.firstAt) return st.live.firstAt - st.live.startedAt
@@ -147,12 +171,13 @@ function ttftValue() {
 // 五个值，按显示顺序。宽度不够时，优先级低的最先被丢掉。
 function segments() {
   var parts = []
-  parts.push({ key: 'rate', label: 'tok/s', value: (busy() ? '~' : '') + rateText(liveRate()), priority: 3 })
+  // 空闲时给会话平均；正在生成时给实时值（带 ~ 区分）。
+  var liveNow = busy() ? liveRate() : null
+  parts.push({ key: 'rate', label: 'tok/s', value: liveNow === null ? rateText(avgRate()) : '~' + rateText(liveNow), priority: 3 })
   parts.push({ key: 'tokens', label: 'token总量', value: short(st ? st.total.input + st.total.read + st.total.write + st.total.output : 0), priority: 5 })
   parts.push({ key: 'cache', label: '缓存率', value: hitText(), priority: 4 })
   parts.push({ key: 'warm', label: '缓存时间', value: warmText(Date.now()), priority: 1 })
-  var ttft = ttftValue()
-  parts.push({ key: 'ttft', label: '首字延迟', value: ttft === null ? '--' : msText(ttft), priority: 2 })
+  parts.push({ key: 'ttft', label: '首字延迟', value: msText(avgTtft()), priority: 2 })
   return parts
 }
 
@@ -279,16 +304,16 @@ function detailRows(metric, opts) {
       wall += st.steps[i].wallMs || 0
       gen += st.steps[i].genMs || st.steps[i].wallMs || 0
     }
-    head('现在')
-    row('速度', (busy() ? '~' : '') + rateText(liveRate()) + ' tok/s' + (busy() ? '（生成中）' : ''))
-    row('口径', 'output tokens ÷ 首字到末字的时长')
+    head('会话平均')
+    row('速度', rateText(avgRate()) + ' tok/s')
+    row('正在生成', busy() ? '~' + rateText(liveRate()) + ' tok/s' : '—')
+    row('口径', '累计 output tokens ÷ 累计生成时长')
     gap()
     head('本会话')
     row('output tokens', number(m.output))
-    row('请求总时长', wall > 0 ? (wall / 1000).toFixed(1) + 's' : '--')
-    row('生成总时长', gen > 0 ? (gen / 1000).toFixed(1) + 's' : '--')
-    row('平均速度', gen > 0 ? rateText((m.output / gen) * 1000) + ' tok/s' : '--')
-    row('含等待的平均', wall > 0 ? rateText((m.output / wall) * 1000) + ' tok/s' : '--')
+    row('生成总时长', st && st.sumGenMs > 0 ? (st.sumGenMs / 1000).toFixed(1) + 's' : '--')
+    row('含思考时长', st && st.sumWallMs > 0 ? (st.sumWallMs / 1000).toFixed(1) + 's' : '--')
+    row('含等待的平均', st && st.sumWallMs > 0 ? rateText((st.sumOutput / st.sumWallMs) * 1000) + ' tok/s' : '--')
     gap()
     if (compact) {
       head('最近几次（新→旧）')
@@ -367,8 +392,9 @@ function detailRows(metric, opts) {
     var total = 0
     for (var q = 0; q < values.length; q++) total += values[q]
     head('ttft')
+    row('会话平均', msText(avgTtft()))
     row('这一次', ttftValue() === null ? '--' : msText(ttftValue()) + (busy() ? '（进行中）' : ''))
-    row('平均', values.length ? msText(total / values.length) : '--')
+    row('次数', String(st ? st.ttftCount : 0))
     row('最快', values.length ? msText(Math.min.apply(null, values)) : '--')
     row('最慢', values.length ? msText(Math.max.apply(null, values)) : '--')
     row('样本数', String(values.length) + ' 次')
@@ -661,6 +687,14 @@ async function save($) {
       rewrites: st.rewrites,
       rate: st.rate,
       ttft: st.ttft,
+      sumOutput: st.sumOutput,
+      sumGenMs: st.sumGenMs,
+      sumWallMs: st.sumWallMs,
+      sumTtftMs: st.sumTtftMs,
+      ttftCount: st.ttftCount,
+      // 绝对时刻，重启后倒计时接着走，不会归零成 --。
+      cacheExpiresAt: cache && typeof cache.expiresAt === 'number' ? cache.expiresAt : null,
+      cacheTtl: cache ? cache.ttl : null,
     })
   } catch (err) {
     return
@@ -688,7 +722,8 @@ export function register(on, options) {
       var usage = await $.session.usage()
       if (usage && usage.startedAt) st.startedAt = usage.startedAt
       context = usage && usage.context ? usage.context : null
-      cache = usage && usage.promptCache ? usage.promptCache : null
+      // 新进程里 promptCache 往往还没有读数；留 null，交给下面的存档值兜底。
+      cache = usage && usage.promptCache && typeof usage.promptCache.expiresAt === 'number' ? usage.promptCache : null
     } catch (err) {
       context = null
     }
@@ -700,7 +735,10 @@ export function register(on, options) {
     if (st.id) {
       try {
         var saved = await $.store.get(STORE_PREFIX + st.id)
-        var same = saved && typeof saved === 'object' && (saved.startedAt === undefined || saved.startedAt === st.startedAt)
+        // 同一个会话文件就是同一段数据；/clear 会保持 id 却把 startedAt 推到现在，
+        // 所以只在「存档比现在早了一大截」时判定为重新开始，容差两分钟。
+        var restarted = saved && typeof saved === 'object' && typeof saved.startedAt === 'number' && st.startedAt - saved.startedAt > 120000
+        var same = saved && typeof saved === 'object' && !restarted
         if (saved && typeof saved === 'object' && saved.total && same) {
           st.total = {
             input: saved.total.input || 0,
@@ -719,6 +757,15 @@ export function register(on, options) {
           st.rewrites = saved.rewrites || 0
           st.rate = typeof saved.rate === 'number' ? saved.rate : null
           st.ttft = typeof saved.ttft === 'number' ? saved.ttft : null
+          st.sumOutput = saved.sumOutput || 0
+          st.sumGenMs = saved.sumGenMs || 0
+          st.sumWallMs = saved.sumWallMs || 0
+          st.sumTtftMs = saved.sumTtftMs || 0
+          st.ttftCount = saved.ttftCount || 0
+          // 重启后缓存可能已经过期：仍把时刻恢复，warmText 自己会算出 cold。
+          if (typeof saved.cacheExpiresAt === 'number') {
+            cache = { isWarm: saved.cacheExpiresAt > Date.now(), expiresAt: saved.cacheExpiresAt, ttl: saved.cacheTtl || (cache ? cache.ttl : '1h') }
+          }
         }
       } catch (err) {
         st = blankState(st.startedAt)
@@ -745,6 +792,13 @@ export function register(on, options) {
     if (e.reason === 'prompt_input_exit' || e.reason === 'other') {
       if (ticker) ticker.cancel()
       ticker = null
+    }
+    // 关闭应用前把这一轮的数字写死：下次打开才能接着算。
+    if (st) st.savedAt = 0
+    try {
+      await save($)
+    } catch (err) {
+      // 存不下也不影响退出。
     }
     return next(e)
   })
@@ -802,11 +856,20 @@ export function register(on, options) {
           st.main.output += u.output
           var wall = endedAt - startedAt
           var gen = firstAt === null ? wall : endedAt - firstAt
+          var ttftMs = firstAt === null ? null : firstAt - startedAt
+          // 会话级累加：平均值靠这些数相除，重启后接着往下累积。
+          st.sumOutput += u.output
+          st.sumWallMs += wall
+          if (u.output > 0 && gen >= 200) st.sumGenMs += gen
+          if (ttftMs !== null) {
+            st.sumTtftMs += ttftMs
+            st.ttftCount += 1
+          }
           st.steps.push({
             at: endedAt,
             wallMs: wall,
             genMs: gen,
-            ttftMs: firstAt === null ? null : firstAt - startedAt,
+            ttftMs: ttftMs,
             usage: u,
             // 不足 200 毫秒的跨度读不出速度。
             rate: u.output > 0 && gen >= 200 ? (u.output / gen) * 1000 : null,
@@ -830,7 +893,7 @@ export function register(on, options) {
     if (e.agentId === undefined) {
       try {
         var usage = await $.session.usage()
-        if (usage && usage.promptCache) cache = usage.promptCache
+        if (usage && usage.promptCache && typeof usage.promptCache.expiresAt === 'number') cache = usage.promptCache
         if (usage && usage.context) context = usage.context
       } catch (err) {
         context = context
@@ -842,7 +905,7 @@ export function register(on, options) {
   })
 
   on('session.measure', async function ($, e, next) {
-    if (e.promptCache !== undefined) cache = e.promptCache
+    if (e.promptCache && typeof e.promptCache.expiresAt === 'number') cache = e.promptCache
     if (e.context) context = e.context
     $.ui.invalidate('ui.render')
     return next(e)
