@@ -235,7 +235,8 @@ var TITLES = {
 }
 
 // 生成明细的行（纯文字，标签列对齐）。
-function detailRows(metric) {
+function detailRows(metric, opts) {
+  var compact = !!(opts && opts.compact)
   var now = Date.now()
   var t = st ? st.total : { input: 0, read: 0, write: 0, output: 0 }
   var m = st ? st.main : t
@@ -248,7 +249,8 @@ function detailRows(metric) {
     rows.push({ kind: 'row', label: label, text: String(value) })
   }
   function note(text) {
-    rows.push({ kind: 'note', text: text })
+    // 浮窗里不放长解释：行数有上限，一多就从顶端被裁。
+    if (!compact) rows.push({ kind: 'note', text: text })
   }
   function gap() {
     rows.push({ kind: 'gap', text: '' })
@@ -288,10 +290,17 @@ function detailRows(metric) {
     row('平均速度', gen > 0 ? rateText((m.output / gen) * 1000) + ' tok/s' : '--')
     row('含等待的平均', wall > 0 ? rateText((m.output / wall) * 1000) + ' tok/s' : '--')
     gap()
-    head('最近几次（新→旧）')
-    var steps = recentSteps(5)
-    for (var j = 0; j < steps.length; j++) note(stepLine(steps[j], st.steps.length - j))
-    if (!steps.length) note('还没有请求')
+    if (compact) {
+      head('最近几次（新→旧）')
+      var latest = recentSteps(3)
+      for (var j2 = 0; j2 < latest.length; j2++) rows.push({ kind: 'note', text: stepLine(latest[j2], st.steps.length - j2) })
+      if (!latest.length) rows.push({ kind: 'note', text: '还没有请求' })
+    } else {
+      head('最近几次（新→旧）')
+      var steps = recentSteps(5)
+      for (var j = 0; j < steps.length; j++) note(stepLine(steps[j], st.steps.length - j))
+      if (!steps.length) note('还没有请求')
+    }
   }
 
   if (metric === 'tokens') {
@@ -364,10 +373,17 @@ function detailRows(metric) {
     row('最慢', values.length ? msText(Math.max.apply(null, values)) : '--')
     row('样本数', String(values.length) + ' 次')
     gap()
-    head('最近几次（新→旧）')
-    var recent = recentSteps(5)
-    for (var w = 0; w < recent.length; w++) note(stepLine(recent[w], st.steps.length - w))
-    if (!recent.length) note('还没有请求')
+    if (compact) {
+      head('最近几次（新→旧）')
+      var latestT = recentSteps(3)
+      for (var w2 = 0; w2 < latestT.length; w2++) rows.push({ kind: 'note', text: stepLine(latestT[w2], st.steps.length - w2) })
+      if (!latestT.length) rows.push({ kind: 'note', text: '还没有请求' })
+    } else {
+      head('最近几次（新→旧）')
+      var recent = recentSteps(5)
+      for (var w = 0; w < recent.length; w++) note(stepLine(recent[w], st.steps.length - w))
+      if (!recent.length) note('还没有请求')
+    }
     gap()
     note('从请求发出，到回复里第一个正文、思考或工具块出现。')
   }
@@ -422,14 +438,78 @@ function drawRows($, e, rows, opts) {
   return kids
 }
 
+// 把明细切成段落：每个 head 开一段，段内是它的行；超长的说明单独挑出来，
+// 因为它们一折行就会在两列里糊成一片。
+function blocksOf(rows) {
+  var blocks = []
+  var footnotes = []
+  var cur = null
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    if (row.kind === 'head') {
+      cur = { head: row.text, rows: [] }
+      blocks.push(cur)
+    } else if (row.kind === 'gap') {
+      cur = null
+    } else if (row.kind === 'note' && cellWidth(row.text) > 30) {
+      footnotes.push(row.text)
+    } else if (cur) {
+      cur.rows.push(row)
+    } else {
+      cur = { head: '', rows: [row] }
+      blocks.push(cur)
+    }
+  }
+  return { blocks: blocks, footnotes: footnotes }
+}
+
+// 段落按行数摊到两列，尽量等高，且从不切断一个段落。
+function splitBlocks(blocks) {
+  var total = 0
+  for (var i = 0; i < blocks.length; i++) total += blocks[i].rows.length + 1
+  var half = total / 2
+  var acc = 0
+  var cut = 0
+  for (var j = 0; j < blocks.length; j++) {
+    var next = acc + blocks[j].rows.length + 1
+    if (cut === 0 && j > 0 && Math.abs(next - half) > Math.abs(acc - half)) break
+    acc = next
+    cut = j + 1
+  }
+  if (cut === 0) cut = Math.ceil(blocks.length / 2)
+  return [blocks.slice(0, cut), blocks.slice(cut)]
+}
+
 // 桌面端浮窗：绝对定位的卡片，贴在提示框上方，不占任何布局。
+//
+// 这个站点有两件事由引擎定死：BesidePrompt 的单元格一律按等宽字符格绘制（字体
+// 改不了），可浮出的行数也有上限（floatRows，超了从顶端裁）。所以卡片只放
+// 「标签 + 数值」，长解释留给 /usage-band 的面板；一屏放得下，就不会被裁。
 function floatingCard($, e, metric) {
   var el = $.ui.resolve(e)
   var Box = el.Box
   var Text = el.Text
-  var rows = detailRows(metric)
+  var rows = detailRows(metric, { compact: true })
   var maxCols = typeof e.props.floatColumns === 'number' ? e.props.floatColumns : 0
-  var right = maxCols > CARD_WIDTH ? Math.max(0, Math.round((maxCols - CARD_WIDTH) / 2)) : 0
+  var width = Math.min(CARD_WIDTH, Math.max(44, maxCols - 4))
+  var right = maxCols > width ? Math.max(0, Math.round((maxCols - width) / 2)) : 0
+  var kids = [
+    Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true }),
+    Text({ key: 'sp0', children: ' ' }),
+  ]
+  var n = 0
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    n += 1
+    if (row.kind === 'head') {
+      if (i > 0) kids.push(Text({ key: 'g' + n, children: ' ' }))
+      kids.push(Text({ key: 'h' + n, children: row.text, bold: true }))
+    } else if (row.kind === 'row') {
+      kids.push(Text({ key: 'r' + n, children: padLabel(row.label, 16) + row.text }))
+    } else if (row.kind === 'note') {
+      kids.push(Text({ key: 'n' + n, children: row.text, dimColor: true, wrap: 'truncate-end' }))
+    }
+  }
   return Box({
     key: 'usage-cell',
     width: 0,
@@ -440,16 +520,18 @@ function floatingCard($, e, metric) {
         anchor: 'above',
         bottom: 1,
         right: right,
-        width: CARD_WIDTH,
-        // 'background' 是主题里的正文底色：不透明，卡片才能盖住后面的对话。
-        // 没有它的浮层是透明的，正文字会和聊天记录叠在一起。
-        backgroundColor: 'background',
+        width: width,
+        // 主题键 'background' 在这个站点解析不出实体色，浮层就透了过去。
+        // 直接给不透明的十六进制：比界面主黑亮一档的灰。
+        backgroundColor: '#26262b',
         borderStyle: 'round',
-        borderColor: 'subtle',
-        paddingX: 2,
-        paddingY: 1,
+        borderColor: '#3a3a41',
+        paddingX: 1,
+        paddingY: 0,
         flexDirection: 'column',
-        children: [Text({ key: 'title', children: PANE_TITLE + ' · ' + (TITLES[metric] || ''), bold: true }), Text({ key: 'sp0', children: ' ' })].concat(drawRows($, e, rows)),
+        // 关掉等宽网格：让文字回到界面自己的字体，而不是逐字符对齐的像素格。
+        mono: false,
+        children: kids,
       }),
     ],
   })

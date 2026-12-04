@@ -113,9 +113,13 @@ test('点击数字在桌面端弹出浮窗，再点收起，不打开面板', as
   const card = await beside.find({ key: 'usage-card' })
   expect(card?.props.position).toBe('absolute')
   expect(card?.props.anchor).toBe('above')
-  // 不透明底色：否则正文字会和后面的对话叠在一起。
-  expect(card?.props.backgroundColor).toBe('background')
+  // 不透明底色：主题键在这个站点解析不出实体色，必须是写死的十六进制。
+  expect(card?.props.backgroundColor).toMatch(/^#[0-9a-f]{6}$/)
   expect(card?.props.borderStyle).toBe('round')
+  // 关掉这个站点的等宽网格，文字才是界面字体而不是像素格。
+  expect(card?.props.mono).toBe(false)
+  // 卡片放得下一屏，才不会被 floatRows 从顶端裁掉。
+  expect(((card?.props.children || []) as any[]).length).toBeLessThanOrEqual(22)
   expect(await beside.find({ type: 'Text', text: /命中率/ })).toBeDefined()
   expect(await beside.find({ type: 'Text', text: /240,000/ })).toBeDefined()
   await beside.unmount()

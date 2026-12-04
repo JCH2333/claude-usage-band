@@ -88,7 +88,9 @@ await btn.props.onPress()
 const cell = await hook('BesidePrompt').h($, { surface: 'desktop', component: 'BesidePrompt', props: { maxColumns: 40, floatRows: 30, floatColumns: 120, isWorking: false }, viewport: { columns: 120, rows: 40 } }, async () => ({}))
 const card = (cell.props.children || [])[0]
 console.log('+' + '-'.repeat(60) + '+')
-for (const kid of card.props.children || []) console.log('| ' + show(kid))
+console.log('| bg=' + card.props.backgroundColor + ' border=' + card.props.borderColor + ' width=' + card.props.width)
+const lines = (card.props.children || []).map((k) => show(k))
+console.log('| ' + lines.join('\n| '))
 console.log('+' + '-'.repeat(60) + '+')
 
 console.log('')
